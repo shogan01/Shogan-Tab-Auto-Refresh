@@ -4,6 +4,8 @@
     const previous = localStorage.getItem('popupFinish') === 'previous';
     const sheet = document.getElementById('popupStyle');
     if (sheet) sheet.href = previous ? 'editorial-previous.css' : 'editorial.css';
+    const floating = document.getElementById('floatingStyle');
+    if (floating) floating.disabled = previous;
     const button = document.getElementById('toggleFinish');
     if (button) button.textContent = previous ? 'Metallic style' : 'Previous style';
   }

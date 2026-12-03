@@ -1,0 +1,60 @@
+
+*{box-sizing:border-box}body{margin:0;width:320px;background:#171a20;color:#dce0e7;font:14px/1.5 'DM Sans',sans-serif}main{padding:18px}header{text-align:center;font-size:14px;font-weight:500;letter-spacing:.08em}header::before{content:'';display:inline-block;width:5px;height:5px;background:#ffab9d;border-radius:50%;margin:0 8px 2px 0}.page-section{display:flex;align-items:center;justify-content:space-between;margin-top:20px;padding-bottom:10px;border-bottom:1px solid #ffffff13}#pageName{font:12px 'DM Mono',monospace;color:#b3b9c5}button{font:inherit;cursor:pointer;color:inherit}button:focus-visible,summary:focus-visible{outline:2px solid #ffb0a6;outline-offset:3px}#editPage{border:0;background:none;font-size:12px;color:#ffc0b5}.timer{text-align:center;position:relative;padding:23px 0 24px;isolation:isolate}.timer::after{content:'';position:absolute;width:150px;height:22px;background:#ff796440;filter:blur(22px);bottom:24px;left:50%;transform:translateX(-50%);z-index:-1}.label{font:11px 'DM Mono',monospace;letter-spacing:.14em;color:#a8afbc;text-transform:uppercase}main .timer #countdown{font:400 64px/1.1 'Josefin Sans',sans-serif;letter-spacing:-.045em;color:#ffc0b5;margin-top:12px;font-variant-numeric:tabular-nums}#timerCaption{font-size:11px;color:#a8afbc;margin-top:3px}.interval-heading{display:flex;justify-content:space-between;font-size:12px;color:#b5bbc6;margin-bottom:9px}.presets{display:grid;grid-template-columns:repeat(6,1fr);gap:4px}.presets button{background:#20242c;border:1px solid transparent;border-radius:6px;min-height:32px;font-size:12px}.presets button[aria-pressed=true]{color:#ffc0b5;border-color:#ffab9d66;background:#ffab9d12}.custom{display:block;margin:8px auto 12px;border:0;background:none;color:#b5bbc6;font-size:12px}.buttons button{width:100%;padding:11px 14px;display:flex;justify-content:space-between;align-items:center;border:1px solid #ffc6b9;border-radius:9px;background:linear-gradient(120deg,#ffc0b0,#f49a89);color:#291b1b;font-weight:600}.options{padding:12px 0}label{display:flex;align-items:center;gap:8px;font-size:12px;margin:7px 0;color:#bbc1cc}input{accent-color:#ffb0a6;width:14px;height:14px;margin:0}details{border-top:1px solid #ffffff13;padding:10px 0;font-size:12px}summary{cursor:pointer}footer{display:flex;justify-content:space-between;border-top:1px solid #ffffff13;padding-top:10px;color:#a8afbc;font-size:11px}.preview{color:#e4a999} @media(forced-colors:active){.timer::after{display:none}}
+/* Frame the floating digits with the existing mark without adding height. */ .timer::before{content:"";position:absolute;pointer-events:none;z-index:-2;width:190px;height:190px;left:50%;top:50%;transform:translate(-50%,-50%);background:url("icons/toolbar-v2128.png") center/contain no-repeat;filter:grayscale(1);opacity:.12}main .timer #countdown{position:relative;text-shadow:0 2px 5px #171a20,0 0 12px #171a20}.label,#timerCaption{position:relative}.timer::after{pointer-events:none}@media(forced-colors:active){.timer::before{display:none}}/* Compact editorial wordmark. */ header{position:relative;display:flex;flex-direction:row;align-items:baseline;justify-content:center;gap:9px;padding:8px 0 14px}header::before{display:none}.header-auto{font:500 10px/1.4 "DM Sans",sans-serif;letter-spacing:.34em;color:#b6bdc9;padding-left:.34em}.header-title{font:400 30px/1.1 "Josefin Sans",sans-serif;letter-spacing:-.035em;color:#e4e6eb}header::after{content:"";position:absolute;bottom:0;left:50%;transform:translateX(-50%);width:132px;height:1px;background:linear-gradient(90deg,#ffb0a600,#ffb0a6aa,#ffb0a600)}.page-section{margin-top:12px}/* Refined controls: restrained depth and a clear selected interval. */
+.presets{gap:5px;padding:5px;background:#101318;border:1px solid #ffffff0b;border-radius:12px;box-shadow:inset 0 2px 5px #0003}
+.presets button{position:relative;min-height:36px;border:1px solid #ffffff0b;border-radius:7px;background:linear-gradient(155deg,#303640,#20252d);color:#c9ced8;box-shadow:inset 0 1px 0 #ffffff0b,0 2px 3px #0003;transition:background .15s,border-color .15s}
+.presets button:hover{background:linear-gradient(155deg,#3b424d,#2b303a);border-color:#b7c0ce55}
+.presets button[aria-pressed=true]{background:linear-gradient(145deg,#72483f,#432e2c);border-color:#e9a493;color:#ffe0d7;box-shadow:inset 0 1px 0 #ffdfd044,0 0 9px #f49a8918;text-shadow:0 1px 1px #251713}
+.presets button[aria-pressed=true]::after{content:'';position:absolute;width:10px;height:2px;border-radius:2px;bottom:3px;left:50%;transform:translateX(-50%);background:#ffc3af}
+.buttons button{position:relative;overflow:hidden;min-height:46px;border:1px solid #ffc8b9;border-bottom-color:#bc7465;border-radius:11px;background:linear-gradient(115deg,#ffffff18,transparent 45%),linear-gradient(180deg,#ffd0bf 0%,#f3aa96 47%,#e99a86 100%);box-shadow:inset 0 1px 0 #fff1e799,inset 0 -2px 0 #9c554340,0 4px 9px #0004;color:#321d18;letter-spacing:.01em;transition:filter .15s,box-shadow .15s}
+.buttons button span{position:relative;z-index:1}.buttons button span:last-child{display:grid;place-items:center;width:26px;height:26px;border-radius:7px;background:#51291a10;box-shadow:inset 0 0 0 1px #62352620;font-size:19px}
+.buttons button:hover{filter:brightness(1.06);box-shadow:inset 0 1px 0 #fff1e799,inset 0 -2px 0 #9c554340,0 4px 12px #f49a8920}
+.buttons button:active{transform:translateY(1px)}
+@media(prefers-reduced-motion:reduce){.buttons button,.presets button{transition:none}}
+/* Silver and graphite finish. */
+body{background:#181b20;color:#dce1e7}
+.header-title{color:#dce2e9;text-shadow:0 1px 1px #000}
+header::after{background:linear-gradient(90deg,transparent,#c3ccd699,transparent)}
+#editPage{color:#cbd6e2}button:focus-visible,summary:focus-visible{outline-color:#d2e2f2}
+main .timer #countdown{color:#c9d3df;text-shadow:0 1px 0 #f0f5fc22,0 2px 5px #11161d,0 0 12px #171a20}
+.timer::after{background:#a8bcd525}.timer::before{opacity:.12}
+.presets{background:#101216;border-color:#aab7c114;box-shadow:inset 0 2px 6px #0007}
+.presets button{background:linear-gradient(160deg,#454c55 0%,#2c323a 18%,#20262d 55%,#303740 100%);border-color:#66707d55;color:#cbd3dd;box-shadow:inset 0 1px 0 #bbc7d52b,inset 0 -1px 0 #05090e88,0 2px 3px #0005}
+.presets button:hover{background:linear-gradient(155deg,#535e6b,#313945);border-color:#a8b7c7}
+.presets button[aria-pressed=true]{background:linear-gradient(145deg,#e0e6ed 0%,#afbcca 42%,#8998aa 53%,#c6d1dd 100%);border-color:#e0e9f2;color:#17202c;text-shadow:0 1px 0 #ffffff44;box-shadow:inset 0 1px 0 #ffffffaa,inset 0 -1px 0 #556374,0 2px 5px #0006}
+.presets button[aria-pressed=true]::after{background:#344354}
+.buttons button{background:linear-gradient(115deg,transparent 20%,#ffffff55 38%,transparent 55%),linear-gradient(180deg,#e4e9ef 0%,#bbc5d0 43%,#a0adbc 51%,#c3cdd9 100%);border-color:#e0e7ef;border-bottom-color:#687586;box-shadow:inset 0 1px 0 #ffffffcc,inset 0 -2px 0 #56657666,0 4px 9px #0005;color:#1c2632;text-shadow:0 1px 0 #ffffff55}
+.buttons button span:last-child{background:#26344714;box-shadow:inset 0 0 0 1px #37485d33,inset 0 1px 2px #19243522}
+.buttons button:hover{box-shadow:inset 0 1px 0 #ffffffcc,inset 0 -2px 0 #56657666,0 4px 12px #9bb5d225}
+input{accent-color:#becbd9}.preview{color:#b9c6d5}
+/* Metallic switches retain native checkbox keyboard and screen-reader behavior. */
+.options label{min-height:28px;gap:10px;cursor:pointer}
+.options input[type=checkbox]{appearance:none;-webkit-appearance:none;position:relative;flex:0 0 32px;width:32px;height:18px;margin:0;border:1px solid #687583;border-radius:10px;background:linear-gradient(#101419,#272e37);box-shadow:inset 0 1px 4px #0008;cursor:pointer}
+.options input[type=checkbox]::before{content:'';position:absolute;left:2px;top:2px;width:12px;height:12px;border-radius:50%;background:linear-gradient(145deg,#d2dae3,#8995a4 60%,#b2becb);box-shadow:inset 0 1px 0 #ffffff77,0 1px 3px #0008;transition:transform .15s}
+.options input[type=checkbox]:checked{background:linear-gradient(#73869a,#9eafbf);border-color:#c3d1df}
+.options input[type=checkbox]:checked::before{transform:translateX(14px);background:linear-gradient(145deg,#ffffff,#c3ceda 65%,#e6edf4)}
+.options input[type=checkbox]:focus-visible{outline:2px solid #e0ebf7;outline-offset:3px}
+@media(prefers-reduced-motion:reduce){.options input[type=checkbox]::before{transition:none}}
+@media(forced-colors:active){.options input[type=checkbox]{appearance:auto;-webkit-appearance:auto;box-shadow:none}.options input[type=checkbox]::before{display:none}}
+/* Center the action label independently of the arrow. */ .buttons button{justify-content:center;padding-left:46px;padding-right:46px}.buttons button span:last-child{position:absolute;right:14px;top:50%;transform:translateY(-50%)} /* Emphasize only the selected interval. */ .presets button[aria-pressed="true"]{font-weight:700;-webkit-text-stroke:.25px currentColor} 
+/* Integrate the approved concept with the real controls and accessibility rules. */
+:root{--bg:#181b20;--ink:#dce1e7;--muted:#b5bdc9;--line:#343a44;--surface:#282f39;--accent:#becbd9;--focus:#d2e2f2}
+header{margin:0;background:none;box-shadow:none;text-shadow:none}
+header h1{display:flex;align-items:baseline;justify-content:center;gap:9px;margin:0;color:inherit;text-shadow:none}
+.page-section{padding-top:0}.page-heading .eyebrow{display:none}#pageName{margin:0;max-width:100%;overflow-wrap:anywhere}
+#status{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+main .timer #countdown{display:block;min-height:0;margin:12px 0 0;font-size:min(4rem,18vw);line-height:1.1;letter-spacing:-.045em}
+main .timer #countdown::before{display:none}
+#timerCaption{display:block;font-size:.75rem;line-height:1.5}
+.presets button{padding:0;min-width:0;font-size:.75rem}
+.custom{display:block;min-height:24px;margin:8px auto 12px;padding:0 8px;background:none;border:0;box-shadow:none;font-size:.75rem;color:#b5bbc6}
+.custom[aria-pressed=true]{color:#e1eaf4;font-weight:700;text-decoration:underline;text-underline-offset:4px}
+.buttons{margin-top:0}.buttons button{font-size:.875rem;font-weight:600;line-height:1.5;padding-top:11px;padding-bottom:11px}
+.buttons button:hover{background:linear-gradient(115deg,transparent 20%,#ffffff55 38%,transparent 55%),linear-gradient(180deg,#e4e9ef,#bbc5d0 43%,#a0adbc 51%,#c3cdd9);filter:brightness(1.06)}
+.options .autostart-row{margin:7px 0;font-size:.75rem;line-height:1.5}.options input[type=checkbox]{min-height:18px}
+.history-section{margin-top:0;padding:10px 0}footer{gap:4px;flex-wrap:wrap}footer a,.text-button{color:#b5bdc9}footer a:hover,.text-button:hover{color:#e0e9f2}
+#customRow label{display:block}#customRow input,#customRow select,#pageEditor input{width:100%;height:auto;margin-top:6px}
+@media(forced-colors:active){main .timer #countdown{color:CanvasText;text-shadow:none}.presets button[aria-pressed=true]{outline:2px solid Highlight}.buttons button{color:ButtonText;background:ButtonFace}}
+.presets{grid-template-columns:repeat(auto-fit,minmax(2.5rem,1fr))}
+
+.page-section{display:block}.page-heading{width:100%}

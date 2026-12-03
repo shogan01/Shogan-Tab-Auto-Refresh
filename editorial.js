@@ -85,7 +85,6 @@ function updateDisplay() {
   document.getElementById("changeCheckError").textContent = state?.changeCheckError || "";
   startBtn.classList.toggle("hidden", Boolean(state?.enabled));
   stopBtn.classList.toggle("hidden", !state?.enabled);
-  document.getElementById("timerCaption").textContent = state?.enabled ? `Refreshing every ${formatInterval(state.intervalSeconds)}` : "between refreshes";
   if (!state?.enabled) {
     statusEl.textContent = "Countdown:";
     countdownEl.textContent = formatRemaining(getSelectedSeconds() * 1000);
