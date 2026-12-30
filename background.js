@@ -4,6 +4,7 @@ const BADGE_PREFIX = "badge_";
 const HISTORY_KEY = "siteHistory";
 const MAX_HISTORY = 12;
 const UNSEEN_KEY = "changedTabs";
+const DRAFTS_KEY = "pageDrafts"; // Switches set on pages that were never started
 const LOAD_LIMIT = 30000; // How long a page may keep loading before its timer carries on
 const IDLE_TITLE = "Shogan Auto Refresh";
 
@@ -41,10 +42,11 @@ async function saveHistory(history) {
   await chrome.storage.local.set({ [HISTORY_KEY]: history.slice(0, MAX_HISTORY) });
 }
 
+// What makes two addresses the same page. "#/inbox" and "#!inbox" are whole pages on some sites; other "#" parts are only places on one.
 function normalized(url) {
   try {
     const u = new URL(url);
-    u.hash = "";
+    if (!/^#[!/]/.test(u.hash)) u.hash = "";
     return u.toString();
   } catch {
     return url;
@@ -56,7 +58,7 @@ function sameTarget(a, b) {
 }
 
 async function rememberSite(targetUrl, intervalSeconds, autoStart = true, openOnChange = false, jumpOnChange = false) {
-  const url = normalized(targetUrl);
+  const url = targetUrl;
   const history = await getHistory();
   const filtered = history.filter(item => !sameTarget(item.url, url));
 
@@ -75,6 +77,31 @@ async function rememberSite(targetUrl, intervalSeconds, autoStart = true, openOn
 async function removeHistorySite(targetUrl) {
   const history = await getHistory();
   await saveHistory(history.filter(item => !sameTarget(item.url, targetUrl)));
+}
+
+async function getDrafts() {
+  const drafts = (await chrome.storage.local.get(DRAFTS_KEY))[DRAFTS_KEY];
+  return Array.isArray(drafts) ? drafts : [];
+}
+
+// Changes a page's switches, whether or not it has been started yet.
+async function setSwitches(url, switches) {
+  const history = await getHistory();
+  const saved = history.find(item => sameTarget(item.url, url));
+  if (saved) {
+    Object.assign(saved, switches);
+    await saveHistory(history);
+    return;
+  }
+  const drafts = await getDrafts();
+  const draft = drafts.find(item => sameTarget(item.url, url));
+  const others = drafts.filter(item => item !== draft);
+  await chrome.storage.local.set({ [DRAFTS_KEY]: [{ ...draft, url, ...switches }, ...others].slice(0, MAX_HISTORY) });
+}
+
+async function forgetDraft(url) {
+  const drafts = await getDrafts();
+  await chrome.storage.local.set({ [DRAFTS_KEY]: drafts.filter(item => !sameTarget(item.url, url)) });
 }
 
 async function findHistorySite(url) {
@@ -216,11 +243,15 @@ async function endMoved(tabId, state, url) {
 }
 
 // Runs in the page's isolated world. Only a digest leaves the page.
-async function pageSignature() {
-  await new Promise(resolve => setTimeout(resolve, 750));
-  if (!document.body) return null;
-  const text = document.body.innerText.replace(/\s+/g, " ").trim();
-  if (!text) return null;
+async function pageSignature(wait) {
+  const read = () => (document.body?.innerText || "").replace(/\s+/g, " ").trim();
+  await new Promise(resolve => setTimeout(resolve, wait));
+  let text = read();
+  for (let i = 0; !text && i < 4; i++) {
+    await new Promise(resolve => setTimeout(resolve, wait / 4));
+    text = read();
+  }
+  if (!text) return { url: location.href, hash: null };
   // Two independent 32-bit hashes work on HTTP pages too (no secure-context API).
   let a = 2166136261, b = 5381;
   for (let i = 0; i < text.length; i++) {
@@ -250,7 +281,9 @@ async function checkPageChange(tabId) {
   if (!before?.enabled || !before.openOnChange) return;
   checkingTabs.add(tabId);
   try {
-    const [sample] = await chrome.scripting.executeScript({target:{tabId}, func:pageSignature});
+    // Many pages fill in their text after loading, so give them time, but be done before a short timer refreshes again.
+    const wait = Math.min(4000, before.intervalSeconds * 400);
+    const [sample] = await chrome.scripting.executeScript({target:{tabId}, func:pageSignature, args:[wait]});
     const result = sample?.result;
     await inOrder(async () => {
       const current = await getState(tabId);
@@ -258,6 +291,11 @@ async function checkPageChange(tabId) {
       // Never revive stopped timers or act on a new page/session after an async read.
       if (!current?.enabled || !current.openOnChange || current.watchId !== before.watchId ||
           !result || !sameTarget(result.url, current.targetUrl) || !sameTarget(tab.url, current.targetUrl) || tab.status === "loading") return;
+      if (!result.hash) {
+        current.changeCheckError = "This page has no text to check for changes.";
+        await saveState(tabId, current);
+        return;
+      }
       const changed = Boolean(current.pageHash && current.pageHash !== result.hash);
       const wasSteady = !current.changedLastTime;
       current.pageHash = result.hash;
@@ -269,12 +307,17 @@ async function checkPageChange(tabId) {
   } catch {
     await inOrder(async () => {
       const current = await getState(tabId);
-      if (current?.enabled && current.openOnChange && current.watchId === before.watchId) {
+      if (current?.enabled && !current.loadingSince && current.openOnChange && current.watchId === before.watchId) {
         current.changeCheckError = "Change detection is unavailable on this page.";
         await saveState(tabId, current);
       }
     });
   } finally { checkingTabs.delete(tabId); }
+}
+
+// A second tab of a page that is already being refreshed doesn't start another timer by itself.
+async function runsElsewhere(tabId, url) {
+  return (await getRunning()).some(item => item.tabId !== tabId && sameTarget(item.url, url) && sameTarget(item.tabUrl, url));
 }
 
 async function startSavedSiteIfMatched(tabId, tabUrl) {
@@ -284,12 +327,12 @@ async function startSavedSiteIfMatched(tabId, tabUrl) {
   if ((existing?.enabled || existing?.stopped) && sameTarget(existing.targetUrl, tabUrl)) return;
 
   const saved = await findHistorySite(tabUrl);
-  if (!saved?.autoStart) return;
+  if (!saved?.autoStart || await runsElsewhere(tabId, tabUrl)) return;
 
   await scheduleForTab(tabId, {
     enabled: true,
     intervalSeconds: saved.intervalSeconds,
-    targetUrl: normalized(saved.url),
+    targetUrl: saved.url,
     autoStarted: true,
     openOnChange: saved.openOnChange === true,
     jumpOnChange: saved.jumpOnChange === true,
@@ -303,8 +346,8 @@ async function getRunning() {
     if (!key.startsWith(STATE_PREFIX) || !state?.enabled) return null;
     const tabId = Number(key.slice(STATE_PREFIX.length));
     try {
-      const { title } = await chrome.tabs.get(tabId);
-      return { tabId, url: state.targetUrl, title, nextRefreshAt: state.nextRefreshAt, loading: Boolean(state.loadingSince) };
+      const { title, url: tabUrl } = await chrome.tabs.get(tabId);
+      return { tabId, url: state.targetUrl, tabUrl: tabUrl || "", title, nextRefreshAt: state.nextRefreshAt, loading: Boolean(state.loadingSince) };
     } catch { return null; }
   }));
   return found.filter(Boolean);
@@ -324,7 +367,7 @@ const actions = {
     const state = {
       enabled: true,
       intervalSeconds,
-      targetUrl: normalized(targetUrl),
+      targetUrl: new URL(targetUrl).href,
       nextRefreshAt: null,
       autoStarted: false,
       openOnChange: openOnChange === true,
@@ -334,11 +377,14 @@ const actions = {
     const navigating = !sameTarget(tab.url || "", state.targetUrl);
     if (navigating) {
       await chrome.tabs.update(tabId, { url: state.targetUrl });
-      await waitForLoad(tabId, state);
+      // Moving to another "#" part doesn't load the page again, so there is nothing to wait for.
+      if ((tab.url || "").split("#")[0] === state.targetUrl.split("#")[0]) await scheduleForTab(tabId, state);
+      else await waitForLoad(tabId, state);
     } else {
       await scheduleForTab(tabId, state);
     }
-    await rememberSite(state.targetUrl, intervalSeconds, autoStart !== false, state.openOnChange, state.jumpOnChange);
+    await rememberSite(state.targetUrl, intervalSeconds, autoStart === true, state.openOnChange, state.jumpOnChange);
+    await forgetDraft(state.targetUrl);
     return { navigating };
   },
 
@@ -355,13 +401,7 @@ const actions = {
   },
 
   async SET_OPEN_ON_CHANGE({ tabId, targetUrl, openOnChange, jumpOnChange }) {
-    const history = await getHistory();
-    const item = history.find(x => sameTarget(x.url, targetUrl));
-    if (item) {
-      item.openOnChange = openOnChange === true;
-      item.jumpOnChange = jumpOnChange === true;
-      await saveHistory(history);
-    }
+    await setSwitches(targetUrl, { openOnChange: openOnChange === true, jumpOnChange: jumpOnChange === true });
     const current = await getState(tabId);
     if (!current?.enabled || !sameTarget(current.targetUrl, targetUrl)) return;
     if (current.openOnChange !== (openOnChange === true)) {
@@ -394,13 +434,23 @@ const actions = {
 
   async REMOVE_HISTORY({ targetUrl }) { await removeHistorySite(targetUrl); },
 
-  async CLEAR_HISTORY() { await saveHistory([]); },
+  async CLEAR_HISTORY() {
+    await saveHistory([]);
+    await chrome.storage.local.remove(DRAFTS_KEY);
+  },
+
+  // Undo. Anything started again in the meantime keeps its newer settings.
+  async PUT_BACK({ items, drafts = [] }) {
+    const history = await getHistory();
+    const missing = items.filter(item => !history.some(x => sameTarget(x.url, item.url)));
+    await saveHistory([...history, ...missing].sort((a, b) => (b.lastUsedAt || 0) - (a.lastUsedAt || 0)));
+    const known = [...await getHistory(), ...await getDrafts()];
+    const lost = drafts.filter(item => !known.some(x => sameTarget(x.url, item.url)));
+    if (lost.length) await chrome.storage.local.set({ [DRAFTS_KEY]: [...await getDrafts(), ...lost].slice(0, MAX_HISTORY) });
+  },
 
   async SET_HISTORY_AUTOSTART({ targetUrl, autoStart }) {
-    const history = await getHistory();
-    const item = history.find(x => sameTarget(x.url, targetUrl));
-    if (item) item.autoStart = Boolean(autoStart);
-    await saveHistory(history);
+    await setSwitches(targetUrl, { autoStart: Boolean(autoStart) });
   }
 };
 
@@ -410,7 +460,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const changes = Object.entries(await getUnseen()).map(([id, url]) => ({ tabId: Number(id), url }));
       return { state: await getState(message.tabId), changes, running: await getRunning() };
     }
-    if (message.type === "GET_HISTORY") return { history: await getHistory() };
+    if (message.type === "GET_HISTORY") return { history: await getHistory(), drafts: await getDrafts() };
 
     const result = await inOrder(() => actions[message.type](message));
     if (message.type === "START" || message.type === "SET_OPEN_ON_CHANGE") checkPageChange(message.tabId);

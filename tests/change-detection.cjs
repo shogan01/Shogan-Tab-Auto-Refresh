@@ -43,13 +43,15 @@ const reset=async()=>{await run('inOrder(()=>forgetTab(1))');data.siteHistory=[]
  assert.equal(data.tab_1.enabled,false);assert.equal(jumps.length,2);chrome.scripting.executeScript=real;
 
  // Stop lasts through a reload in the same tab, and through a reload that was already under way
- await reset();await start();await send({type:'STOP'});assert.equal(badges[1],undefined);await loaded(A);
+ await reset();await start({autoStart:true});await send({type:'STOP'});assert.equal(badges[1],undefined);await loaded(A);
  assert.equal(data.tab_1.enabled,false,'Stop must last');assert.equal(alarms.refresh_1,undefined);
- await start();const late=listeners.updated(1,{status:'complete'},tabs[1]);await send({type:'STOP'});await late;
+ await start({autoStart:true});const late=listeners.updated(1,{status:'complete'},tabs[1]);await send({type:'STOP'});await late;
  assert.equal(data.tab_1.enabled,false);assert.equal(alarms.refresh_1,undefined);
  // Auto-start still works in another tab
  tabs[5]={id:5,url:A,windowId:2,status:'complete'};await listeners.updated(5,{status:'complete'},tabs[5]);assert.equal(data.tab_5.enabled,true);
- delete tabs[5];await listeners.removed(5);assert.equal(data.tab_5,undefined);
+ // but a second tab of a page that is already running doesn't start by itself
+ tabs[6]={id:6,url:A,windowId:2,status:'complete'};await listeners.updated(6,{status:'complete'},tabs[6]);assert.equal(data.tab_6,undefined);
+ delete tabs[6];delete tabs[5];await listeners.removed(5);assert.equal(data.tab_5,undefined);
 
  // The badge keeps its number through a normal reload. A page that never finishes gets a time limit.
  await reset();await start();clock+=30000;await listeners.alarm({name:'refresh_1'});
@@ -78,5 +80,19 @@ const reset=async()=>{await run('inOrder(()=>forgetTab(1))');data.siteHistory=[]
  delete alarms.refresh_1;run=wake();await settle();assert.equal(alarms.refresh_1.when,due,'a lost alarm comes back with the time that was left');
  // Saves made together all survive
  data.siteHistory=[];await Promise.all([1,2,3].map(n=>start({targetUrl:A+n})));assert.equal(data.siteHistory.length,3);
- console.log('Passed: change reports, lasting Stop, stuck pages, redirects, live intervals, kept countdown, saves made together.');
+ // Switches set before the first Start are kept, then belong to the saved page
+ await reset();await send({type:'SET_OPEN_ON_CHANGE',targetUrl:A,openOnChange:true});await send({type:'SET_HISTORY_AUTOSTART',targetUrl:A,autoStart:true});
+ let kept=await send({type:'GET_HISTORY'});assert.equal(kept.history.length,0);assert.equal(kept.drafts[0].openOnChange&&kept.drafts[0].autoStart,true);
+ await start();kept=await send({type:'GET_HISTORY'});assert.equal(kept.drafts.length,0);assert.equal(kept.history[0].autoStart,false,'auto-start is off unless asked for');
+ // Undo puts pages back in order, without touching newer ones
+ data.siteHistory=[{url:A+1,lastUsedAt:3,intervalSeconds:5},{url:A+2,lastUsedAt:2},{url:A+3,lastUsedAt:1}];const old=structuredClone(data.siteHistory);
+ await send({type:'CLEAR_HISTORY'});data.siteHistory=[{url:A+2,lastUsedAt:9,intervalSeconds:77}];await send({type:'PUT_BACK',items:old});
+ assert.equal(data.siteHistory.map(x=>x.url.at(-1)).join(''),'213');assert.equal(data.siteHistory[0].intervalSeconds,77);
+ // Undo also brings back switches set on a page that was never started
+ data.siteHistory=[];await send({type:'SET_OPEN_ON_CHANGE',targetUrl:A+8,openOnChange:true});const waiting=(await send({type:'GET_HISTORY'})).drafts;assert.equal(waiting.length,1);
+ await send({type:'CLEAR_HISTORY'});assert.equal((await send({type:'GET_HISTORY'})).drafts.length,0);await send({type:'PUT_BACK',items:[],drafts:waiting});assert.equal((await send({type:'GET_HISTORY'})).drafts[0].openOnChange,true);
+ // "#/two" is its own page; "#two" is a place on one
+ assert.equal(run(`sameTarget('${A}#/one','${A}#/two')`),false);assert.equal(run(`sameTarget('${A}#one','${A}')`),true);
+ await reset();await start({targetUrl:A+'#/two'});assert.equal(data.tab_1.targetUrl,A+'#/two');assert.equal(went.at(-1),A+'#/two');assert.equal(data.tab_1.loadingSince,null);
+ console.log('Passed: change reports, lasting Stop, stuck pages, redirects, live intervals, kept countdown, saves made together, kept switches, undo, page parts.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

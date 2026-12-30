@@ -1,9 +1,25 @@
 # Changelog
 
-## 4.6.0 (not released yet)
+## 4.6.1 (not released yet)
+
+### Changed
+- The button at the top now says Themes and opens a drop-down over the page, with a small picture of each one. Blades is the theme that comes up first; a theme already picked is kept.
+- Starting by itself is off for new pages until it is switched on. Saved pages keep their setting, and a second tab of a page that is already running no longer starts another timer.
+- The status just says Running, however the timer was started.
+
+### Fixed
+- Removing a recent page, or Clear all, can be undone.
+- Addresses keep the part after "#". Parts such as "#/inbox" count as pages of their own.
+- A saved page opens showing its saved interval.
+- Switches set before the first Start are kept.
+- Keyboard focus moves to the next useful button after Start, Stop, Use this page and removing pages.
+- Tabs that can't be refreshed, such as browser pages, say so.
+- The change check waits 4 seconds for text that loads late, and up to 8 if the page is still blank, or less on short timers. It says when a page has no text.
+
+## 4.6.0 (not released)
 
 ### New
-- Four looks based on the Shogan Spark, picked behind the settings button: Blades, Split (the default), Fuse and Steel. They share one page and one set of controls.
+- Four themes based on the Shogan Spark: Blades, Split, Fuse and Steel. They share one page and one set of controls.
 - New icon, Turning Spark: the Spark as two refresh arrows around its star. Used on the toolbar and the extensions page.
 - Running now lists every timer, with a button to go to or stop each one.
 - The popup is under 600 pixels tall, shows its version, and shows the page's title with its address.

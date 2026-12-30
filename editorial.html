@@ -14,12 +14,11 @@
   <linearGradient id="red" x2="1" y2="1"><stop offset="0" stop-color="#ff2f3c"/><stop offset=".45" stop-color="#d40a18"/><stop offset="1" stop-color="#6c040c"/></linearGradient>
 </defs></svg>
 <main>
-  <header><svg class="mark" viewBox="0 0 360 556" aria-hidden="true"><use href="#starShape"/></svg><h1>Auto Refresh</h1><span id="version"></span><button id="settingsButton" type="button" aria-label="Settings" aria-expanded="false" aria-controls="settings"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button></header>
-  <section id="settings" class="hidden" aria-label="Settings">
-    <span id="lookLabel">Look</span>
-    <div id="looks" class="choices" role="group" aria-labelledby="lookLabel"></div>
+  <header><svg class="mark" viewBox="0 0 360 556" aria-hidden="true"><use href="#starShape"/></svg><h1>Auto Refresh</h1><span id="version"></span><button id="themesButton" type="button" popovertarget="themes">Themes <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></header>
+  <div id="themes" popover>
+    <div id="looks" role="group" aria-label="Theme"></div>
     <button type="button" class="text-button" data-reload-extension title="Reloads the extension and closes this popup">Reload extension</button>
-  </section>
+  </div>
   <div class="panel">
     <section class="page-section" aria-label="Selected page">
       <div class="page-heading"><div class="page-text"><p id="pageName">Choose a page</p><p id="pageAddress"></p></div><button id="editPage" class="text-button" aria-expanded="false" aria-controls="pageEditor">Edit</button></div>
@@ -41,13 +40,13 @@
   <div class="choices times" role="group" aria-label="Refresh every"><button data-interval="5" aria-pressed="false">5s</button><button data-interval="30" aria-pressed="false">30s</button><button data-interval="60" aria-pressed="false">1m</button><button data-interval="120" aria-pressed="false">2m</button><button data-interval="300" aria-pressed="false">5m</button><button data-interval="600" aria-pressed="false">10m</button><button data-interval="custom" aria-pressed="false">Custom</button></div>
   <div id="customRow" class="hidden"><label for="customValue">Refresh every<input id="customValue" type="number" min="1" step="1" value="15" aria-describedby="customError"></label><label for="customUnit">Unit<select id="customUnit"><option value="1">seconds</option><option value="60">minutes</option></select></label><p id="customError" class="field-error" role="alert"></p></div>
   <div id="belowTimes"><div class="buttons"><button id="start">Start<span class="more"> refreshing</span></button><button id="stop" class="hidden">Stop</button></div></div>
-  <div class="options"><label><input id="autoStart" type="checkbox" checked><span>Start when I open this page</span></label>
+  <div class="options"><label><input id="autoStart" type="checkbox"><span>Start when I open this page</span></label>
   <label><input id="openOnChange" type="checkbox"><span>Tell me when it changes</span></label>
   <label id="jumpRow" class="hidden"><input id="jumpOnChange" type="checkbox"><span>Also jump to that tab</span></label></div>
   <div id="changes" class="notice hidden" role="status"></div>
   <p id="changeCheckError" class="message" role="status"></p>
   <p id="message" class="message" role="status"></p>
   <details id="running"><summary>Running now <span id="runningCount">0</span></summary><div id="runningList" class="list"></div></details>
-  <details id="recent"><summary>Recent pages <span id="historyCount">0</span></summary><div id="historyList" class="list"></div><button id="clearHistory" class="text-button">Clear all</button></details>
+  <details id="recent"><summary>Recent pages <span id="historyCount">0</span></summary><div id="historyList" class="list"></div><p id="undoRow" class="hidden" role="status"><span id="undoText"></span> <button id="undo" class="text-button">Undo</button></p><button id="clearHistory" class="text-button">Clear all</button></details>
 </main><script src="editorial.js"></script></body>
 </html>

@@ -17,7 +17,7 @@ Shogan Auto Refresh was built to stay simple: choose a page, choose a timer, sta
 - Start or stop refreshing at any time
 - Stores settings and history locally in Chrome
 - Compact popup with a large countdown that shows whether the timer is stopped, running or waiting
-- Four looks to choose from, behind the settings button: **Blades**, **Split**, **Fuse** and **Steel**
+- Four themes to choose from, behind the **Themes** button: **Blades**, **Split**, **Fuse** and **Steel**
 - **Running now** lists every timer, with a button to go to or stop each one
 - Reload extension directly from the popup
 - Optional **Tell me when the page changes**: a NEW badge on the toolbar icon, off by default for each page. **Also jump to that tab** brings it forward too
@@ -53,7 +53,7 @@ The extension will keep refreshing the selected page until you stop it or naviga
 
 ### Recent pages and Auto-start
 
-When you start refreshing a page, Shogan Auto Refresh remembers the page and its last timer.
+When you start refreshing a page, Shogan Auto Refresh remembers the page and its last timer. Auto-start is off until you turn on **Start when I open this page**.
 
 Saved pages appear under **Recent pages**. Auto-start can be enabled or disabled for each saved page.
 
@@ -90,7 +90,7 @@ Keep automatic page refreshing straightforward, useful, and free without unneces
 
 ### Page changes
 
-The check compares the text of the page after each refresh, so clocks, ads and counters count as changes. A page that changes every time only jumps forward once. It can miss changes that are only pictures or that load late. Page text is never stored, only a short fingerprint of it.
+The check compares the text of the page after each refresh, so clocks, ads and counters count as changes. A page that changes every time only jumps forward once. It waits a few seconds for text that loads late (less on short timers), but can miss changes that are only pictures or that load after that. Page text is never stored, only a short fingerprint of it.
 
 ## Release history
 

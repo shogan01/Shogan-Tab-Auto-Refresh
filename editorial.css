@@ -1,7 +1,7 @@
 /* One popup, four looks. Everything shared comes first; each look only sets colours and moves the clock around. */
 @font-face{font-family:Archivo;src:url(fonts/archivo.woff2);font-weight:100 900;font-stretch:62% 125%}
 :root{color-scheme:dark;--star:polygon(50% 0,62% 38%,100% 50%,62% 62%,50% 100%,38% 62%,0 50%,38% 38%);
-  --bg:#0e0e10;--ink:#f3f3f5;--soft:#adaeb6;--line:#2c2c32;--field:#17171a;--edge:#74757f;--focus:#ff6a77;--bad:#ffb0ab;--key:#1d1d21;--key-hover:#2a2a30;--box:#1a1a1e;--off:#8a8c95;--stop:linear-gradient(#3b3c43,#25262b)}
+  --bg:#0e0e10;--ink:#f3f3f5;--soft:#adaeb6;--line:#2c2c32;--field:#17171a;--edge:#74757f;--focus:#ff6a77;--bad:#ffb0ab;--menu:#1d1d21;--key:#1d1d21;--key-hover:#2a2a30;--box:#1a1a1e;--off:#8a8c95;--stop:linear-gradient(#3b3c43,#25262b)}
 *{box-sizing:border-box}
 body{width:320px;max-width:100%;margin:0;background:var(--bg);color:var(--ink);font:.8125rem/1.4 Archivo,sans-serif}
 main{padding:0 16px 6px}
@@ -13,20 +13,35 @@ button,input,select{font:inherit;color:inherit}
 button{border:0;padding:0;background:none;cursor:pointer}
 :focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 
-header{display:flex;align-items:center;gap:8px;min-height:42px}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;min-height:42px}
 h1{margin:0;font-size:.875rem;font-weight:750;font-stretch:112%}
 #version{color:var(--soft);font-size:.75rem}
-#settingsButton{display:grid;place-items:center;width:28px;height:28px;margin-left:auto;color:var(--soft)}
-#settingsButton:hover,#settingsButton[aria-expanded=true]{color:var(--ink)}
+#themesButton{display:flex;align-items:center;gap:6px;min-height:28px;margin-left:auto;color:var(--soft);font-size:.75rem;font-weight:600}
+#themesButton:hover,header:has(+ :popover-open) #themesButton{color:var(--ink)}
+#themesButton .icon{width:16px;height:16px;transition:transform .15s}
+header:has(+ :popover-open) #themesButton .icon{transform:rotate(180deg)}
 .mark{display:none;width:16px;height:25px}
-#settings{padding:0 0 10px}
-#lookLabel{display:block;margin-bottom:4px;color:var(--soft);font-size:.75rem}
+/* The drop-down lies over the page, so nothing moves and each theme can be seen behind it. */
+#themes{position:absolute;inset:38px 12px auto auto;width:max-content;min-width:158px;max-width:calc(100% - 24px);margin:0;padding:6px;border:1px solid var(--edge);background:var(--menu);color:var(--ink);box-shadow:0 8px 20px #0008}
+#looks button{display:flex;align-items:center;gap:10px;width:100%;min-height:36px;padding:0 7px;font-size:.8125rem;text-align:left}
+#looks button:hover{background:var(--key-hover)}
+#looks button::after{flex:none;width:12px;height:12px;margin-left:auto;background:linear-gradient(90deg,var(--ink) 50%,#f0202e 50%);clip-path:var(--star);content:"";opacity:0}
+#looks button[aria-pressed=true]{font-weight:750}
+#looks button[aria-pressed=true]::after{opacity:1}
+#looks button:focus-visible{outline-offset:-2px}
+.swatch{flex:none;width:34px;height:22px;border:1px solid #74757f;background:#0e0e10}
+.swatch-blades{background:linear-gradient(120deg,transparent 42%,#0e0e10 42%) 4px 3px/9px 14px no-repeat,linear-gradient(#e6e8ec,#a5abb4) 4px 3px/5px 14px no-repeat,linear-gradient(#f0202e,#9f0711) 23px 3px/5px 14px no-repeat,#0e0e10}
+.swatch-split{background:linear-gradient(105deg,#e6e8ec 49%,#d3121f 50%)}
+.swatch-fuse{background:linear-gradient(90deg,#f0202e 45%,#e6e8ec 45%) 4px 9px/24px 3px no-repeat,#17171a}
+.swatch-steel{background:linear-gradient(#0d0d0f,#0d0d0f) 4px 4px/24px 9px no-repeat,linear-gradient(155deg,#eceef1,#b0b5bd)}
+#themes .text-button{width:100%;margin-top:6px;padding:4px 7px 0;border-top:1px solid var(--line);text-align:left}
 
 .text-button{min-height:28px;color:var(--soft);font-size:.75rem;text-decoration:underline;text-underline-offset:3px}
 .text-button:hover{color:var(--ink)}
 .page-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .page-text{min-width:0}
 #pageName,#pageAddress{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#pageAddress.hint{white-space:normal}
 #pageName{font-size:.875rem;font-weight:650}
 #pageAddress{color:var(--soft);font-size:.75rem}
 label{color:var(--soft);font-size:.75rem}
@@ -95,6 +110,10 @@ button.item-name:hover{text-decoration:underline}
 .small-button{min-width:28px;min-height:28px;padding:0 8px;background:var(--key);font-size:.75rem;font-weight:600}
 .small-button:hover{background:var(--key-hover)}
 .auto{color:var(--soft);font-size:.75rem}
+#undoRow{display:flex;align-items:center;gap:8px;padding:4px 2px 0;font-size:.75rem}
+#undoText{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#undoRow .text-button{flex:none}
+#undoRow .text-button{color:var(--ink)}
 .empty{padding:0 0 8px;color:var(--soft);font-size:.75rem}
 
 /* Blades: the Spark opened up around the numbers. The blades go out one by one, and close on the star while the page loads. */
@@ -142,7 +161,7 @@ button.item-name:hover{text-decoration:underline}
 [data-look=fuse] [data-state=stopped] .marker{filter:grayscale(1) brightness(.6)}
 
 /* Steel: a plate of the blade metal with the clock cut into it. */
-[data-look=steel]{color-scheme:light;--bg:#cdd1d7;--ink:#17181c;--soft:#34373e;--line:#8b9099;--field:#f4f5f7;--edge:#565a63;--focus:#17181c;--bad:#8a0711;--key:#ffffff59;--key-hover:#ffffff99;--box:#ffffff70;--off:#8b8d96;--stop:#17181c}
+[data-look=steel]{color-scheme:light;--bg:#cdd1d7;--ink:#17181c;--soft:#34373e;--line:#8b9099;--field:#f4f5f7;--edge:#565a63;--focus:#17181c;--bad:#8a0711;--menu:#eef0f2;--key:#ffffff59;--key-hover:#ffffff99;--box:#ffffff70;--off:#8b8d96;--stop:#17181c}
 [data-look=steel] body{background:repeating-linear-gradient(97deg,#ffffff0d 0 1px,#0000000a 1px 3px),linear-gradient(155deg,#e4e6ea,#bec3cb 38%,#d5d8dd 60%,#b0b5bd)}
 [data-look=steel] .mark{display:block}
 [data-look=steel] .panel{color-scheme:dark;--ink:#f3f3f5;--soft:#adaeb6;--field:#1d1d21;--edge:#74757f;--focus:#ff6a77;--bad:#ffb0ab;padding:12px 14px 14px;background:#0d0d0f;color:var(--ink);clip-path:polygon(0 0,calc(100% - 18px) 0,100% 18px,100% 100%,18px 100%,0 calc(100% - 18px))}

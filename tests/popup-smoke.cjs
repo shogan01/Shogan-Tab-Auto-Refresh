@@ -13,12 +13,13 @@ const { pathToFileURL } = require('node:url');
     window.reloadCalls=0;window.sent=[];
     window.chrome={tabs:{query:async()=>[{id:1,url:'https://example.com/live',title:'Live page'}]},runtime:{reload:()=>{window.reloadCalls++;},getURL:p=>base+p,getManifest:()=>({version:'9.9.9'}),sendMessage:async m=>{window.sent.push(m);
       if(m.type==='GET_STATE')return {state,running:state?.enabled?[{tabId:1,url:state.targetUrl,title:'Live page',nextRefreshAt:state.nextRefreshAt}]:[]};
-      if(m.type==='GET_HISTORY')return {history};
+      if(m.type==='GET_HISTORY')return {history,drafts:[]};
       if(m.type==='START'){state={enabled:true,intervalSeconds:m.intervalSeconds,targetUrl:m.targetUrl,nextRefreshAt:Date.now()+m.intervalSeconds*1000};history=[{url:m.targetUrl,intervalSeconds:m.intervalSeconds,autoStart:m.autoStart!==false}];return {ok:true};}
       if(m.type==='SET_INTERVAL'){state={...state,intervalSeconds:m.intervalSeconds,nextRefreshAt:Date.now()+m.intervalSeconds*1000};return {ok:true};}
       if(m.type==='STOP'){state=null;return {ok:true};}
       if(m.type==='SET_HISTORY_AUTOSTART'){history.forEach(x=>{if(x.url===m.targetUrl)x.autoStart=m.autoStart;});return {ok:true};}
       if(m.type==='REMOVE_HISTORY'){history=history.filter(x=>x.url!==m.targetUrl);return {ok:true};}
+      if(m.type==='PUT_BACK'){history=[...history,...m.items];return {ok:true};}
       if(m.type==='CLEAR_HISTORY'){history=[];return {ok:true};}
     }}};
   },{base});
@@ -27,7 +28,7 @@ const { pathToFileURL } = require('node:url');
   await page.evaluate(()=>document.fonts.ready);
   assert.equal(await page.locator('#pageAddress').textContent(),'example.com/live');
   assert.equal(await page.locator('#version').textContent(),'9.9.9');
-  await page.locator('#settingsButton').click();
+  await page.locator('#themesButton').click();
   assert.equal(await page.locator('#autoStart').isChecked(),false);
   assert.equal(await page.locator('#openOnChange').isChecked(),false);
   await page.getByRole('button',{name:'Reload extension',exact:true}).click();
@@ -49,7 +50,13 @@ const { pathToFileURL } = require('node:url');
   // Every look: remembered, one Start button in view, nothing sticking out, and short enough for a popup
   const looks=await page.locator('#looks button').evaluateAll(all=>all.map(b=>b.dataset.pick));
   assert.equal(looks.length,4);
+  assert.equal(await page.evaluate(()=>document.documentElement.dataset.look),'blades','the first theme');
+  assert.match(await page.locator('#themesButton').textContent(),/Themes/);
+  await page.keyboard.press('Escape');
+  assert(await page.locator('#themes').isHidden());
+  const openThemes=async()=>{if(await page.locator('#themes').isHidden())await page.locator('#themesButton').click();};
   for (const look of looks) {
+    await openThemes();
     await page.locator('[data-pick="'+look+'"]').click();
     await page.reload();
     await page.waitForFunction(()=>document.querySelector('#pageName').textContent==='Live page');
@@ -57,7 +64,6 @@ const { pathToFileURL } = require('node:url');
     assert.equal(await page.evaluate(()=>document.documentElement.dataset.look),look);
     assert.equal(await page.locator('.buttons button:visible').count(),1,look);
     assert(await page.evaluate(()=>document.body.scrollWidth<=320&&document.body.offsetHeight<=600),look+' size');
-    await page.locator('#settingsButton').click();
   }
   await page.emulateMedia({colorScheme:'dark'});
   await page.waitForTimeout(200);
@@ -67,12 +73,14 @@ const { pathToFileURL } = require('node:url');
   // Check text-only enlargement and WCAG text-spacing overrides together.
   await page.addStyleTag({content:'html{font-size:200%} *{line-height:1.5!important;letter-spacing:.12em!important;word-spacing:.16em!important} p{margin-bottom:2em!important}'});
   for (const look of looks) {
+  await openThemes();
   await page.locator('[data-pick="'+look+'"]').click();
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=380),look+': enlarged text must reflow');
   const clipped=await page.locator('button,a,label').evaluateAll(nodes=>nodes.filter(n=>n.getClientRects().length && n.scrollWidth>n.clientWidth+2).map(n=>n.textContent));
   assert.deepEqual(clipped,[],look+': enlarged controls must not clip their text');
   }
   await page.screenshot({path:'dist/typography-enlarged.png',fullPage:true});
+  await page.keyboard.press('Escape');
   await page.locator('head style').last().evaluate(n=>n.remove());
   await page.getByRole('button',{name:'Use example.com/live'}).click();
   assert.equal(await page.locator('[data-interval="30"]').getAttribute('aria-pressed'),'true');
@@ -113,7 +121,15 @@ const { pathToFileURL } = require('node:url');
   await page.locator('#targetUrl').fill('example.com/news');
   await page.locator('#usePage').click();
   assert.equal(await page.locator('#pageName').textContent(),'example.com/news');
+  // Undo, after removing one page and after clearing them all
+  for (const name of ['Remove example.com/live from recent pages','Clear all']) {
+    await page.getByRole('button',{name}).click();
+    await page.waitForFunction(()=>document.querySelector('#historyCount').textContent==='0');
+    await page.locator('#undo').click();
+    await page.waitForFunction(()=>document.querySelector('#historyCount').textContent==='1');
+    assert(await page.locator('#undoRow').isHidden());
+  }
   assert.deepEqual(errors,[]);
-  console.log('Passed: presets, timer start/stop, custom minutes, history selection, fonts/layout, live interval, rejected entries.');
+  console.log('Passed: presets, timer start/stop, custom minutes, history selection, fonts/layout, live interval, rejected entries, undo.');
   await browser.close();
 })().catch(e=>{console.error(e);process.exit(1);});

@@ -13,6 +13,7 @@ const jumpOnChangeEl = $("jumpOnChange");
 const PRESETS = ["5", "30", "60", "120", "300", "600"];
 
 let historyItems = [];
+let drafts = [];
 let currentTabId = null;
 let selectedUrl = ""; // The page the popup is about. Typing an address doesn't change it until it's accepted.
 let state = null;
@@ -37,12 +38,13 @@ async function ask(message) {
   return null;
 }
 
-function withoutHash(value) {
-  try { const url = new URL(value); url.hash = ""; return url.href; } catch { return value; }
+// Matches normalized() in background.js.
+function pageKey(value) {
+  try { const url = new URL(value); if (!/^#[!/]/.test(url.hash)) url.hash = ""; return url.href; } catch { return value; }
 }
 
 function shortName(value) {
-  try { const url = new URL(value); return url.host + (url.pathname === "/" ? "" : url.pathname) + url.search; }
+  try { const url = new URL(value); return url.host + (url.pathname === "/" ? "" : url.pathname) + url.search + url.hash; }
   catch { return ""; }
 }
 
@@ -76,7 +78,9 @@ function showFieldError(input, errorEl, error) {
   else input.removeAttribute("aria-invalid");
 }
 
+let pickedTime = false;
 function openEditor(open) {
+  if (open) pickedTime = false;
   $("pageEditor").classList.toggle("hidden", !open);
   $("editPage").setAttribute("aria-expanded", String(open));
   $("editPage").textContent = open ? "Cancel" : "Edit";
@@ -85,16 +89,30 @@ function openEditor(open) {
   if (open) targetUrlEl.focus();
 }
 
+// The page's saved settings, or the switches set on it before it was ever started.
+function savedFor(address) {
+  const same = item => pageKey(item.url) === pageKey(address);
+  const draft = drafts.find(same);
+  return historyItems.find(same) || (draft && { ...draft, autoStart: draft.autoStart === true });
+}
+
+function showSavedInterval() {
+  const seconds = savedFor(selectedUrl)?.intervalSeconds;
+  if (seconds) setIntervalUI(seconds);
+}
+
 function updatePage() {
   const name = $("pageName");
   const address = $("pageAddress");
-  const title = withoutHash(currentTab?.url) === withoutHash(selectedUrl) ? currentTab?.title : "";
+  const title = pageKey(currentTab?.url) === pageKey(selectedUrl) ? currentTab?.title : "";
   name.textContent = (selectedUrl && title) || shortName(selectedUrl) || "Choose a page";
   address.textContent = name.textContent === shortName(selectedUrl) ? "" : shortName(selectedUrl);
   name.title = address.title = selectedUrl;
-  const saved = historyItems.find(item => withoutHash(item.url) === withoutHash(selectedUrl));
+  address.classList.toggle("hint", !selectedUrl);
+  if (!selectedUrl) address.textContent = "This tab can't be refreshed. Press Edit to enter an address, or use a recent page.";
+  const saved = savedFor(selectedUrl);
   const source = state?.enabled ? state : saved;
-  autoStartEl.checked = saved?.autoStart !== false;
+  autoStartEl.checked = Boolean(saved) && saved.autoStart !== false;
   openOnChangeEl.checked = source?.openOnChange === true;
   jumpOnChangeEl.checked = source?.jumpOnChange === true;
   $("jumpRow").classList.toggle("hidden", !openOnChangeEl.checked);
@@ -169,7 +187,7 @@ function updateDisplay() {
   let caption = "Stopped";
   if (waiting) caption = "Waiting for the page to load";
   else if (on && state.slow) caption = "Running, but this page is slow to load";
-  else if (on) caption = state.autoStarted ? "Running, started by itself" : "Running";
+  else if (on) caption = "Running";
 
   document.body.dataset.state = waiting ? "waiting" : on ? "running" : "stopped";
   $("timerCaption").textContent = caption;
@@ -276,8 +294,9 @@ async function refreshState() {
     if (state?.enabled || state?.ended) {
       openEditor(false);
       setIntervalUI(state.intervalSeconds);
+      if (state.ended) showSavedInterval();
       updatePage();
-    } else if (state?.stopped && withoutHash(selectedUrl) === withoutHash(state.targetUrl)) {
+    } else if (state?.stopped && pageKey(selectedUrl) === pageKey(state.targetUrl)) {
       setIntervalUI(state.intervalSeconds);
     }
     if (state?.ended && !state.ended.seen) await ask({ type: "SAW_ENDED", tabId: currentTabId });
@@ -289,6 +308,7 @@ async function renderHistory() {
   const response = await chrome.runtime.sendMessage({ type: "GET_HISTORY" });
   const history = response.history || [];
   historyItems = history;
+  drafts = response.drafts || [];
   $("historyCount").textContent = history.length;
 
   if (!history.length) {
@@ -314,7 +334,7 @@ async function renderHistory() {
 
     const use = button("small-button", "Use", `Use ${name}`, () => {
       if (state?.enabled) {
-        const same = withoutHash(item.url) === withoutHash(state.targetUrl);
+        const same = pageKey(item.url) === pageKey(state.targetUrl);
         say(same ? "This page is already being refreshed." : "Stop the timer first, then choose another page.");
         return;
       }
@@ -328,7 +348,7 @@ async function renderHistory() {
     const remove = button("small-button", "×", `Remove ${name} from recent pages`, async () => {
       await ask({ type: "REMOVE_HISTORY", targetUrl: item.url });
       await renderHistory();
-      $("recent").querySelector("summary").focus();
+      offerUndo(`Removed ${name}.`, [item]);
     });
     remove.title = "Remove";
     top.append(label, time, use, remove);
@@ -341,13 +361,28 @@ async function renderHistory() {
     checkbox.addEventListener("change", async () => {
       await ask({ type: "SET_HISTORY_AUTOSTART", targetUrl: item.url, autoStart: checkbox.checked });
       item.autoStart = checkbox.checked;
-      if (withoutHash(item.url) === withoutHash(selectedUrl)) autoStartEl.checked = checkbox.checked;
+      if (pageKey(item.url) === pageKey(selectedUrl)) autoStartEl.checked = checkbox.checked;
     });
     auto.append(checkbox, "Start when I open it");
     row.append(top, auto);
     return row;
   }));
 }
+
+let removed = {};
+function offerUndo(text, items, itemDrafts = []) {
+  removed = { items, drafts: itemDrafts };
+  $("undoText").textContent = text;
+  $("undoRow").classList.toggle("hidden", !items.length);
+  if (items.length) $("undo").focus();
+}
+
+$("undo").addEventListener("click", async () => {
+  if (!await ask({ type: "PUT_BACK", ...removed })) return;
+  offerUndo("", []);
+  await renderHistory();
+  $("recent").querySelector("summary").focus();
+});
 
 async function loadState() {
   const tab = await getCurrentTab();
@@ -358,6 +393,7 @@ async function loadState() {
   await refreshState();
   openEditor(false);
   showInterval();
+  if (!state?.enabled && !state?.ended) showSavedInterval();
   updatePage();
 
   if (ticker) clearInterval(ticker);
@@ -377,6 +413,7 @@ async function applyInterval() {
 document.querySelectorAll("[data-interval]").forEach(button => button.addEventListener("click", async () => {
   const opening = button.dataset.interval === "custom" && intervalEl.value !== "custom";
   intervalEl.value = button.dataset.interval;
+  pickedTime = true;
   if (state?.enabled && opening) {
     fillCustom(state.intervalSeconds);
     say("Type a time, then press Enter.");
@@ -384,10 +421,11 @@ document.querySelectorAll("[data-interval]").forEach(button => button.addEventLi
   showInterval();
   await applyInterval();
 }));
-customValue.addEventListener("input", showInterval);
+customValue.addEventListener("input", () => { pickedTime = true; showInterval(); });
 customValue.addEventListener("change", applyInterval);
-customUnit.addEventListener("change", () => { showInterval(); applyInterval(); });
+customUnit.addEventListener("change", () => { pickedTime = true; showInterval(); applyInterval(); });
 
+// Takes on the settings saved for the new page, so the last page's never land on it. A time picked while editing wins.
 function acceptAddress() {
   const { url, error } = readAddress(targetUrlEl.value);
   if (error) {
@@ -395,13 +433,21 @@ function acceptAddress() {
     targetUrlEl.focus();
     return false;
   }
+  const samePage = pageKey(url) === pageKey(selectedUrl);
   selectedUrl = url;
   openEditor(false);
+  if (!samePage) {
+    if (!pickedTime) showSavedInterval();
+    updatePage();
+  }
   return true;
 }
 
 $("editPage").addEventListener("click", () => openEditor($("pageEditor").classList.contains("hidden")));
-$("usePage").addEventListener("click", () => { if (acceptAddress()) updatePage(); });
+$("usePage").addEventListener("click", () => { 
+  if (!acceptAddress()) return;
+  $("editPage").focus();
+});
 targetUrlEl.addEventListener("input", () => showFieldError(targetUrlEl, $("urlError"), ""));
 
 autoStartEl.addEventListener("change", async () => {
@@ -430,14 +476,13 @@ async function start(targetUrl, intervalSeconds, options) {
   if (response) say(response.navigating ? "Opening the page. Its timer starts when it loads." : "");
   await renderHistory();
   await refreshState();
+  if (response && state?.enabled) stopBtn.focus();
 }
 
 startBtn.addEventListener("click", async () => {
   const editing = !$("pageEditor").classList.contains("hidden");
   if (editing) {
     if (!acceptAddress()) return;
-    $("pageName").textContent = shortName(selectedUrl);
-    $("pageAddress").textContent = "";
   } else if (!selectedUrl) {
     openEditor(true);
     showFieldError(targetUrlEl, $("urlError"), "Enter a page address.");
@@ -459,9 +504,9 @@ startBtn.addEventListener("click", async () => {
 });
 
 $("goBack").addEventListener("click", () => {
-  const saved = historyItems.find(item => withoutHash(item.url) === withoutHash(state.targetUrl));
+  const saved = savedFor(state.targetUrl);
   return start(state.targetUrl, state.intervalSeconds, {
-    autoStart: saved?.autoStart !== false,
+    autoStart: Boolean(saved) && saved.autoStart !== false,
     openOnChange: state.openOnChange,
     jumpOnChange: state.jumpOnChange
   });
@@ -470,11 +515,14 @@ $("goBack").addEventListener("click", () => {
 stopBtn.addEventListener("click", async () => {
   if (await ask({ type: "STOP", tabId: currentTabId })) say("Stopped. It stays stopped in this tab until you press Start.");
   await refreshState();
+  if (!state?.enabled) startBtn.focus();
 });
 
 $("clearHistory").addEventListener("click", async () => {
-  if (await ask({ type: "CLEAR_HISTORY" })) say("Recent pages cleared.");
+  const items = historyItems, itemDrafts = drafts;
+  if (!items.length || !await ask({ type: "CLEAR_HISTORY" })) return;
   await renderHistory();
+  offerUndo(items.length === 1 ? "Cleared 1 page." : `Cleared ${items.length} pages.`, items, itemDrafts);
 });
 
 // Fuse keeps Start beside the clock, and Split keeps it above the times. Moving the real button keeps Tab in the order you see.
@@ -491,14 +539,13 @@ $("looks").append(...Object.entries(LOOKS).map(([name, text]) => {
     placeStart();
   });
   pick.dataset.pick = name;
+  const swatch = document.createElement("span");
+  swatch.className = `swatch swatch-${name}`;
+  pick.prepend(swatch);
   return pick;
 }));
 placeStart();
 
-$("settingsButton").addEventListener("click", () => {
-  const hidden = $("settings").classList.toggle("hidden");
-  $("settingsButton").setAttribute("aria-expanded", String(!hidden));
-});
 $("version").textContent = chrome.runtime.getManifest().version;
 
 document.querySelector("[data-reload-extension]").addEventListener("click", () => chrome.runtime.reload());
