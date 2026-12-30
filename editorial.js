@@ -78,9 +78,7 @@ function showFieldError(input, errorEl, error) {
   else input.removeAttribute("aria-invalid");
 }
 
-let pickedTime = false;
 function openEditor(open) {
-  if (open) pickedTime = false;
   $("pageEditor").classList.toggle("hidden", !open);
   $("editPage").setAttribute("aria-expanded", String(open));
   $("editPage").textContent = open ? "Cancel" : "Edit";
@@ -96,8 +94,8 @@ function savedFor(address) {
   return historyItems.find(same) || (draft && { ...draft, autoStart: draft.autoStart === true });
 }
 
-function showSavedInterval() {
-  const seconds = savedFor(selectedUrl)?.intervalSeconds;
+function showSavedInterval(otherwise) {
+  const seconds = savedFor(selectedUrl)?.intervalSeconds || otherwise;
   if (seconds) setIntervalUI(seconds);
 }
 
@@ -128,7 +126,9 @@ function webAddress(tab) {
   return /^https?:\/\//i.test(tab?.url || "") ? tab.url : "";
 }
 
+let pickedTime = false; // Whether the time on show was picked by hand, not filled in
 function setIntervalUI(seconds) {
+  pickedTime = false;
   if (PRESETS.includes(String(seconds))) {
     intervalEl.value = String(seconds);
   } else {
@@ -294,7 +294,7 @@ async function refreshState() {
     if (state?.enabled || state?.ended) {
       openEditor(false);
       setIntervalUI(state.intervalSeconds);
-      if (state.ended) showSavedInterval();
+      if (state.ended && pageKey(selectedUrl) !== pageKey(state.targetUrl)) showSavedInterval(60);
       updatePage();
     } else if (state?.stopped && pageKey(selectedUrl) === pageKey(state.targetUrl)) {
       setIntervalUI(state.intervalSeconds);
@@ -381,6 +381,8 @@ $("undo").addEventListener("click", async () => {
   if (!await ask({ type: "PUT_BACK", ...removed })) return;
   offerUndo("", []);
   await renderHistory();
+  if (!state?.enabled && !pickedTime) showSavedInterval();
+  updatePage();
   $("recent").querySelector("summary").focus();
 });
 
@@ -425,7 +427,7 @@ customValue.addEventListener("input", () => { pickedTime = true; showInterval();
 customValue.addEventListener("change", applyInterval);
 customUnit.addEventListener("change", () => { pickedTime = true; showInterval(); applyInterval(); });
 
-// Takes on the settings saved for the new page, so the last page's never land on it. A time picked while editing wins.
+// Takes on the settings saved for the new page, so the last page's never land on it. A time picked by hand wins.
 function acceptAddress() {
   const { url, error } = readAddress(targetUrlEl.value);
   if (error) {
@@ -437,7 +439,7 @@ function acceptAddress() {
   selectedUrl = url;
   openEditor(false);
   if (!samePage) {
-    if (!pickedTime) showSavedInterval();
+    if (!pickedTime) showSavedInterval(60);
     updatePage();
   }
   return true;

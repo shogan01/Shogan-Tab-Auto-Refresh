@@ -442,11 +442,15 @@ const actions = {
   // Undo. Anything started again in the meantime keeps its newer settings.
   async PUT_BACK({ items, drafts = [] }) {
     const history = await getHistory();
-    const missing = items.filter(item => !history.some(x => sameTarget(x.url, item.url)));
+    const newer = await getDrafts();
+    const missing = items.filter(item => !history.some(x => sameTarget(x.url, item.url)))
+      .map(item => ({ ...item, ...newer.find(x => sameTarget(x.url, item.url)), url: item.url }));
     await saveHistory([...history, ...missing].sort((a, b) => (b.lastUsedAt || 0) - (a.lastUsedAt || 0)));
-    const known = [...await getHistory(), ...await getDrafts()];
-    const lost = drafts.filter(item => !known.some(x => sameTarget(x.url, item.url)));
-    if (lost.length) await chrome.storage.local.set({ [DRAFTS_KEY]: [...await getDrafts(), ...lost].slice(0, MAX_HISTORY) });
+    // A page is either saved or a draft, never both.
+    const saved = await getHistory();
+    const lost = drafts.filter(item => !newer.some(x => sameTarget(x.url, item.url)));
+    const kept = [...newer, ...lost].filter(item => !saved.some(x => sameTarget(x.url, item.url)));
+    await chrome.storage.local.set({ [DRAFTS_KEY]: kept.slice(0, MAX_HISTORY) });
   },
 
   async SET_HISTORY_AUTOSTART({ targetUrl, autoStart }) {

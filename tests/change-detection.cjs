@@ -91,6 +91,10 @@ const reset=async()=>{await run('inOrder(()=>forgetTab(1))');data.siteHistory=[]
  // Undo also brings back switches set on a page that was never started
  data.siteHistory=[];await send({type:'SET_OPEN_ON_CHANGE',targetUrl:A+8,openOnChange:true});const waiting=(await send({type:'GET_HISTORY'})).drafts;assert.equal(waiting.length,1);
  await send({type:'CLEAR_HISTORY'});assert.equal((await send({type:'GET_HISTORY'})).drafts.length,0);await send({type:'PUT_BACK',items:[],drafts:waiting});assert.equal((await send({type:'GET_HISTORY'})).drafts[0].openOnChange,true);
+ // Switches changed after Clear all win over the ones Undo brings back
+ data.siteHistory=[{url:A+9,lastUsedAt:1,intervalSeconds:300,autoStart:true}];const gone=structuredClone(data.siteHistory);await send({type:'CLEAR_HISTORY'});
+ await send({type:'SET_HISTORY_AUTOSTART',targetUrl:A+9,autoStart:false});await send({type:'PUT_BACK',items:gone});
+ assert.equal(data.siteHistory[0].autoStart,false);assert.equal(data.siteHistory[0].intervalSeconds,300);assert.equal((await send({type:'GET_HISTORY'})).drafts.length,0);
  // "#/two" is its own page; "#two" is a place on one
  assert.equal(run(`sameTarget('${A}#/one','${A}#/two')`),false);assert.equal(run(`sameTarget('${A}#one','${A}')`),true);
  await reset();await start({targetUrl:A+'#/two'});assert.equal(data.tab_1.targetUrl,A+'#/two');assert.equal(went.at(-1),A+'#/two');assert.equal(data.tab_1.loadingSince,null);
