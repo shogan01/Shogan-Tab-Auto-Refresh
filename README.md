@@ -26,12 +26,12 @@ Shogan Auto Refresh was built to stay simple: choose a page, choose a timer, sta
 
 ## Current Version
 
-**4.5.0**
+**4.6.1**
 
 ## Installation
 
 1. Go to the latest GitHub release.
-2. Download **`Shogan-Auto-Refresh-v4.5.0.zip`** from the release assets.
+2. Download **`Shogan-Auto-Refresh-v4.6.1.zip`** from the release assets.
 3. Extract the ZIP to a permanent folder.
 4. Open Chrome and go to `chrome://extensions`.
 5. Enable **Developer mode**.
@@ -71,10 +71,10 @@ When Auto-start is enabled, opening that exact saved page will automatically res
 When a new version is released:
 
 1. Download the new release ZIP.
-2. Extract it to a new folder.
-3. Open `chrome://extensions`.
-4. Remove the old unpacked version or point Chrome to the new extracted folder.
-5. Load the updated extension.
+2. Extract it into the folder you already use, replacing the files there.
+3. Open the extension and press **Reload extension**.
+
+> Removing the extension, or loading it from a different folder, clears its saved pages and settings.
 
 ## Privacy
 

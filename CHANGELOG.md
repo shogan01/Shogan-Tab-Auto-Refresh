@@ -1,6 +1,6 @@
 # Changelog
 
-## 4.6.1 (not released yet)
+## 4.6.1 — 2026-12-30
 
 ### Changed
 - The button at the top now says Themes and opens a drop-down over the page, with a small picture of each one. Blades is the theme that comes up first; a theme already picked is kept.
@@ -13,10 +13,17 @@
 - A saved page opens showing its saved interval.
 - Switches set before the first Start are kept.
 - Keyboard focus moves to the next useful button after Start, Stop, Use this page and removing pages.
+- Choosing another page uses that page's own time and switches, or 1 minute if it was never started. A time picked by hand is kept.
 - Tabs that can't be refreshed, such as browser pages, say so.
 - The change check waits 4 seconds for text that loads late, and up to 8 if the page is still blank, or less on short timers. It says when a page has no text.
 
-## 4.6.0 (not released)
+### Compatibility and validation
+- No new permissions. Saved pages, their times and their switches are kept.
+- Popup, themes, enlarged-text, undo and change-detection checks passed on the release ZIP and project in Chromium, and the popup was tried in Vivaldi.
+- To update, extract the ZIP into the folder already in use, replacing the files, then press Reload extension. Loading it from a different folder starts with no saved pages.
+- Release 4.5.0 remains available as a full fallback.
+
+## 4.6.0 — 2026-12-30 (released as part of 4.6.1)
 
 ### New
 - Four themes based on the Shogan Spark: Blades, Split, Fuse and Steel. They share one page and one set of controls.
