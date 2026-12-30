@@ -10,11 +10,12 @@ const { pathToFileURL } = require('node:url');
   await page.addInitScript(({base})=>{
     let state=null;
     let history=[{url:'https://example.com/live',intervalSeconds:30,autoStart:false}];
-    window.reloadCalls=0;
-    window.chrome={tabs:{query:async()=>[{id:1,url:'https://example.com/live'}]},runtime:{reload:()=>{window.reloadCalls++;},getURL:p=>base+p,sendMessage:async m=>{
-      if(m.type==='GET_STATE')return {state};
+    window.reloadCalls=0;window.sent=[];
+    window.chrome={tabs:{query:async()=>[{id:1,url:'https://example.com/live',title:'Live page'}]},runtime:{reload:()=>{window.reloadCalls++;},getURL:p=>base+p,getManifest:()=>({version:'9.9.9'}),sendMessage:async m=>{window.sent.push(m);
+      if(m.type==='GET_STATE')return {state,running:state?.enabled?[{tabId:1,url:state.targetUrl,title:'Live page',nextRefreshAt:state.nextRefreshAt}]:[]};
       if(m.type==='GET_HISTORY')return {history};
       if(m.type==='START'){state={enabled:true,intervalSeconds:m.intervalSeconds,targetUrl:m.targetUrl,nextRefreshAt:Date.now()+m.intervalSeconds*1000};history=[{url:m.targetUrl,intervalSeconds:m.intervalSeconds,autoStart:m.autoStart!==false}];return {ok:true};}
+      if(m.type==='SET_INTERVAL'){state={...state,intervalSeconds:m.intervalSeconds,nextRefreshAt:Date.now()+m.intervalSeconds*1000};return {ok:true};}
       if(m.type==='STOP'){state=null;return {ok:true};}
       if(m.type==='SET_HISTORY_AUTOSTART'){history.forEach(x=>{if(x.url===m.targetUrl)x.autoStart=m.autoStart;});return {ok:true};}
       if(m.type==='REMOVE_HISTORY'){history=history.filter(x=>x.url!==m.targetUrl);return {ok:true};}
@@ -22,14 +23,11 @@ const { pathToFileURL } = require('node:url');
     }}};
   },{base});
   await page.goto(base+'editorial.html');
-  await page.waitForFunction(()=>document.querySelector('#pageName').textContent==='example.com/live');
+  await page.waitForFunction(()=>document.querySelector('#pageName').textContent==='Live page');
   await page.evaluate(()=>document.fonts.ready);
-  await page.locator('#toggleFinish').click();
-  assert.match(await page.locator('#popupStyle').getAttribute('href'),/editorial-previous/);
-  await page.reload();
-  assert.match(await page.locator('#popupStyle').getAttribute('href'),/editorial-previous/);
-  await page.locator('#toggleFinish').click();
-  assert.equal(await page.locator('#toggleFinish').textContent(),'Previous style');
+  assert.equal(await page.locator('#pageAddress').textContent(),'example.com/live');
+  assert.equal(await page.locator('#version').textContent(),'9.9.9');
+  await page.locator('#settingsButton').click();
   assert.equal(await page.locator('#autoStart').isChecked(),false);
   assert.equal(await page.locator('#openOnChange').isChecked(),false);
   await page.getByRole('button',{name:'Reload extension',exact:true}).click();
@@ -48,39 +46,74 @@ const { pathToFileURL } = require('node:url');
   await page.mouse.move(0,0);
   await page.waitForTimeout(200);
   await page.screenshot({path:'dist/editorial-light.png',fullPage:true});
-  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=380));
+  // Every look: remembered, one Start button in view, nothing sticking out, and short enough for a popup
+  const looks=await page.locator('#looks button').evaluateAll(all=>all.map(b=>b.dataset.pick));
+  assert.equal(looks.length,4);
+  for (const look of looks) {
+    await page.locator('[data-pick="'+look+'"]').click();
+    await page.reload();
+    await page.waitForFunction(()=>document.querySelector('#pageName').textContent==='Live page');
+    await page.evaluate(()=>document.fonts.ready);
+    assert.equal(await page.evaluate(()=>document.documentElement.dataset.look),look);
+    assert.equal(await page.locator('.buttons button:visible').count(),1,look);
+    assert(await page.evaluate(()=>document.body.scrollWidth<=320&&document.body.offsetHeight<=600),look+' size');
+    await page.locator('#settingsButton').click();
+  }
   await page.emulateMedia({colorScheme:'dark'});
   await page.waitForTimeout(200);
   await page.screenshot({path:'dist/editorial-dark.png',fullPage:true});
-  await page.locator('summary').click();
+  await page.locator('#recent summary').click();
+  await page.locator('#running summary').click();
   // Check text-only enlargement and WCAG text-spacing overrides together.
   await page.addStyleTag({content:'html{font-size:200%} *{line-height:1.5!important;letter-spacing:.12em!important;word-spacing:.16em!important} p{margin-bottom:2em!important}'});
-  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=380),'Enlarged text must reflow');
+  for (const look of looks) {
+  await page.locator('[data-pick="'+look+'"]').click();
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=380),look+': enlarged text must reflow');
   const clipped=await page.locator('button,a,label').evaluateAll(nodes=>nodes.filter(n=>n.getClientRects().length && n.scrollWidth>n.clientWidth+2).map(n=>n.textContent));
-  assert.deepEqual(clipped,[],'Enlarged controls must not clip their text');
+  assert.deepEqual(clipped,[],look+': enlarged controls must not clip their text');
+  }
   await page.screenshot({path:'dist/typography-enlarged.png',fullPage:true});
   await page.locator('head style').last().evaluate(n=>n.remove());
-  await page.getByRole('button',{name:'Use',exact:true}).click();
-  assert.equal(await page.locator('#intervalLabel').textContent(),'30 sec');
-  await page.locator('[data-design="classic"]').click();
-  await page.waitForURL('**/classic/popup.html');
-  assert(await page.locator('#start').isVisible());
-  assert.equal(await page.locator('#openOnChange').isChecked(),false);
-  await page.getByRole('button',{name:'Reload extension',exact:true}).click();
-  assert.equal(await page.evaluate(()=>window.reloadCalls),1);
-  await page.goto(base+'editorial.html');
-  await page.waitForURL('**/classic/popup.html');
-  await page.locator('[data-design="editorial"]').click();
-  await page.waitForURL('**/editorial.html');
-  assert.equal(await page.evaluate(()=>localStorage.getItem('popupDesign')),'editorial');
-  for (const mode of ['previous','classic']) {
-    if(mode==='previous') await page.locator('#toggleFinish').click();
-    else { await page.locator('[data-design="classic"]').click(); await page.waitForURL('**/classic/popup.html'); }
-    await page.evaluate(()=>document.documentElement.style.fontSize='200%');
-    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=380),mode+' enlarged layout');
-    await page.evaluate(()=>document.documentElement.style.fontSize='');
+  await page.getByRole('button',{name:'Use example.com/live'}).click();
+  assert.equal(await page.locator('[data-interval="30"]').getAttribute('aria-pressed'),'true');
+  await page.locator('#start').click();
+  await page.waitForFunction(()=>document.querySelector('#runningCount').textContent==='1');
+  assert.match(await page.locator('#runningList .item-time').textContent(),/^0:\d\d$/);
+  await page.locator('#stop').click();
+  // What the popup shows is what is running
+  await page.locator('[data-interval="30"]').click();
+  await page.locator('#start').click();
+  await page.locator('#stop').waitFor();
+  assert.equal(await page.locator('body').getAttribute('data-state'),'running');
+  await page.locator('[data-interval="300"]').click();
+  await page.waitForFunction(()=>/^0[45]:/.test(document.querySelector('#countdown').textContent));
+  assert.equal(await page.evaluate(()=>window.sent.findLast(m=>m.type==='SET_INTERVAL').intervalSeconds),300);
+  await page.locator('#stop').click();
+  assert.equal(await page.locator('#timerCaption').textContent(),'Stopped');
+  // Bad entries stay put with a reason, and never start
+  await page.locator('[data-interval="custom"]').click();
+  await page.locator('#customUnit').selectOption('1');
+  for (const bad of ['','-3','2','7.5','90000']) {
+    await page.locator('#customValue').fill(bad);
+    await page.locator('#start').click();
+    assert.notEqual(await page.locator('#customError').textContent(),'',bad);
+    assert(await page.locator('#start').isVisible(),bad);
   }
+  await page.locator('[data-interval="60"]').click();
+  await page.locator('#editPage').click();
+  for (const bad of ['','not a url at all','nonsense','javascript:alert(1)','ftp://example.com']) {
+    await page.locator('#targetUrl').fill(bad);
+    await page.locator('#start').click();
+    assert.notEqual(await page.locator('#urlError').textContent(),'',bad);
+    assert(await page.locator('#start').isVisible(),bad);
+  }
+  await page.locator('#editPage').click();
+  assert.equal(await page.locator('#pageName').textContent(),'Live page','Cancel keeps the page');
+  await page.locator('#editPage').click();
+  await page.locator('#targetUrl').fill('example.com/news');
+  await page.locator('#usePage').click();
+  assert.equal(await page.locator('#pageName').textContent(),'example.com/news');
   assert.deepEqual(errors,[]);
-  console.log('Passed: presets, timer start/stop, custom minutes, history selection, fonts/layout, persistent classic fallback, return to new design.');
+  console.log('Passed: presets, timer start/stop, custom minutes, history selection, fonts/layout, live interval, rejected entries.');
   await browser.close();
-})().catch(e=>{console.error(e);process.exitCode=1;});
+})().catch(e=>{console.error(e);process.exit(1);});

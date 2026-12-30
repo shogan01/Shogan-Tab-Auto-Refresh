@@ -1,5 +1,30 @@
 # Changelog
 
+## 4.6.0 (not released yet)
+
+### New
+- Four looks based on the Shogan Spark, picked behind the settings button: Blades, Split (the default), Fuse and Steel. They share one page and one set of controls.
+- New icon, Turning Spark: the Spark as two refresh arrows around its star. Used on the toolbar and the extensions page.
+- Running now lists every timer, with a button to go to or stop each one.
+- The popup is under 600 pixels tall, shows its version, and shows the page's title with its address.
+- Long timers count in hours and minutes, and digits no longer shift as they count.
+
+### Fixed
+- Stop lasts when the same tab is reloaded, until Start is pressed. Other tabs still auto-start.
+- A tab that is redirected or goes to another page says why its timer stopped, with a "!" on the icon and a button to go back.
+- A page that never finishes loading is tried again after 30 seconds instead of sticking at 0.
+- The countdown keeps its time when the browser restarts the extension in the background.
+- The popup always shows the page and interval that are really running. A new interval applies straight away.
+- Blank, negative and too-short times, and text that isn't an address, are explained beside the box and never started.
+- Changes to saved pages made at the same moment no longer overwrite each other.
+
+### Changed
+- The digits are dim with "Stopped" under them when no timer is running, and Stop looks different from Start.
+- "Open tab when page changes" is now "Tell me when the page changes": a NEW badge until you look. Jumping to the tab is a separate choice, and a page that always changes jumps only once.
+
+### Removed
+- The silver Floating Digits design, Previous style and Classic design, with their fonts.
+
 ## 4.5.0 — 2026-12-03
 
 ### New dropdown design

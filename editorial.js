@@ -1,115 +1,287 @@
-const targetUrlEl = document.getElementById("targetUrl");
-const intervalEl = document.getElementById("interval");
-const customRow = document.getElementById("customRow");
-const customValue = document.getElementById("customValue");
-const customUnit = document.getElementById("customUnit");
-const statusEl = document.getElementById("status");
-const countdownEl = document.getElementById("countdown");
-const messageEl = document.getElementById("message");
-const startBtn = document.getElementById("start");
-const stopBtn = document.getElementById("stop");
-const historyList = document.getElementById("historyList");
-const clearHistoryBtn = document.getElementById("clearHistory");
-const autoStartEl = document.getElementById("autoStart");
-const openOnChangeEl = document.getElementById("openOnChange");
+const $ = id => document.getElementById(id);
+const targetUrlEl = $("targetUrl");
+const intervalEl = $("interval");
+const customValue = $("customValue");
+const customUnit = $("customUnit");
+const messageEl = $("message");
+const startBtn = $("start");
+const stopBtn = $("stop");
+const historyList = $("historyList");
+const autoStartEl = $("autoStart");
+const openOnChangeEl = $("openOnChange");
+const jumpOnChangeEl = $("jumpOnChange");
+const PRESETS = ["5", "30", "60", "120", "300", "600"];
+
 let historyItems = [];
-function updatePage() {
-  const name = document.getElementById("pageName");
-  try { const url = new URL(targetUrlEl.value); name.textContent = url.host + (url.pathname === "/" ? "" : url.pathname); }
-  catch { name.textContent = "Choose a page"; }
-  name.title = targetUrlEl.value;
-  const normalize = value => { try { const u = new URL(value); u.hash = ""; return u.href; } catch { return value; } };
-  const saved = historyItems.find(item => normalize(item.url) === normalize(targetUrlEl.value));
-  autoStartEl.checked = saved?.autoStart !== false;
-  openOnChangeEl.checked = saved?.openOnChange === true || (state?.targetUrl === targetUrlEl.value && state?.openOnChange === true);
+let currentTabId = null;
+let selectedUrl = ""; // The page the popup is about. Typing an address doesn't change it until it's accepted.
+let state = null;
+let changes = [];
+let running = [];
+let currentTab = null;
+let lastDue = 0;
+let lastSeen = "";
+let ticker = null;
+
+function say(text, isError = false) {
+  messageEl.textContent = text;
+  messageEl.classList.toggle("error", isError);
 }
 
-let currentTabId = null;
-let state = null;
-let ticker = null;
+// Sends a request to the background. Shows the reason and gives back null if it failed.
+async function ask(message) {
+  let response;
+  try { response = await chrome.runtime.sendMessage(message); } catch {}
+  if (response && response.ok !== false) return response;
+  say(response?.error || "That didn't work. Close this and try again.", true);
+  return null;
+}
+
+function withoutHash(value) {
+  try { const url = new URL(value); url.hash = ""; return url.href; } catch { return value; }
+}
+
+function shortName(value) {
+  try { const url = new URL(value); return url.host + (url.pathname === "/" ? "" : url.pathname) + url.search; }
+  catch { return ""; }
+}
+
+// Gives back { url } or { error }.
+function readAddress(text) {
+  const typed = text.trim();
+  if (!typed) return { error: "Enter a page address." };
+  const hasScheme = /^https?:\/\//i.test(typed);
+  let url = null;
+  if (!/\s/.test(typed)) try { url = new URL(hasScheme ? typed : "https://" + typed); } catch {}
+  // Names without a dot are only for home networks, so they need http:// typed out.
+  const known = url && (hasScheme || url.hostname.includes(".") || url.hostname === "localhost" || url.hostname.startsWith("["));
+  return known ? { url: url.href } : { error: "That isn't a page address. Try something like example.com/page." };
+}
+
+// Gives back { seconds } or { error }.
+function readInterval() {
+  if (intervalEl.value !== "custom") return { seconds: Number(intervalEl.value) };
+  const typed = customValue.value.trim();
+  const seconds = Number(typed) * Number(customUnit.value);
+  if (!typed) return { error: "Enter a number." };
+  if (!Number.isInteger(Number(typed))) return { error: "Use a whole number." };
+  if (seconds < 5) return { error: "5 seconds is the shortest." };
+  if (seconds > 86400) return { error: "24 hours is the longest." };
+  return { seconds };
+}
+
+function showFieldError(input, errorEl, error) {
+  errorEl.textContent = error || "";
+  if (error) input.setAttribute("aria-invalid", "true");
+  else input.removeAttribute("aria-invalid");
+}
+
+function openEditor(open) {
+  $("pageEditor").classList.toggle("hidden", !open);
+  $("editPage").setAttribute("aria-expanded", String(open));
+  $("editPage").textContent = open ? "Cancel" : "Edit";
+  targetUrlEl.value = selectedUrl;
+  showFieldError(targetUrlEl, $("urlError"), "");
+  if (open) targetUrlEl.focus();
+}
+
+function updatePage() {
+  const name = $("pageName");
+  const address = $("pageAddress");
+  const title = withoutHash(currentTab?.url) === withoutHash(selectedUrl) ? currentTab?.title : "";
+  name.textContent = (selectedUrl && title) || shortName(selectedUrl) || "Choose a page";
+  address.textContent = name.textContent === shortName(selectedUrl) ? "" : shortName(selectedUrl);
+  name.title = address.title = selectedUrl;
+  const saved = historyItems.find(item => withoutHash(item.url) === withoutHash(selectedUrl));
+  const source = state?.enabled ? state : saved;
+  autoStartEl.checked = saved?.autoStart !== false;
+  openOnChangeEl.checked = source?.openOnChange === true;
+  jumpOnChangeEl.checked = source?.jumpOnChange === true;
+  $("jumpRow").classList.toggle("hidden", !openOnChangeEl.checked);
+}
 
 async function getCurrentTab() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  currentTab = tab;
   return tab;
 }
 
-function showCustomIfNeeded() {
-  customRow.classList.toggle("hidden", intervalEl.value !== "custom");
-  document.querySelectorAll("[data-interval]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.interval === intervalEl.value)));
-  document.getElementById("intervalLabel").textContent = formatInterval(getSelectedSeconds());
-  updateDisplay();
+function webAddress(tab) {
+  return /^https?:\/\//i.test(tab?.url || "") ? tab.url : "";
 }
 
 function setIntervalUI(seconds) {
-  const presets = ["5", "30", "60", "120", "300", "600"];
-  const value = String(seconds);
-
-  if (presets.includes(value)) {
-    intervalEl.value = value;
+  if (PRESETS.includes(String(seconds))) {
+    intervalEl.value = String(seconds);
   } else {
     intervalEl.value = "custom";
-    customValue.value = seconds;
-    customUnit.value = "1";
+    fillCustom(seconds);
   }
-
-  showCustomIfNeeded();
+  showInterval();
 }
 
-function getSelectedSeconds() {
-  if (intervalEl.value !== "custom") {
-    return Number(intervalEl.value);
-  }
-
-  const value = Math.max(1, Number(customValue.value || 1));
-  const unit = Number(customUnit.value);
-  return Math.max(5, value * unit);
+function fillCustom(seconds) {
+  const minutes = seconds % 60 === 0;
+  customValue.value = minutes ? seconds / 60 : seconds;
+  customUnit.value = minutes ? "60" : "1";
 }
 
-function formatRemaining(ms) {
-  const totalSeconds = Math.max(0, Math.ceil(ms / 1000));
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-
-  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+// While a timer runs, the label and the lit button always show the interval it is really using.
+function showInterval() {
+  const { seconds, error } = readInterval();
+  const real = state?.enabled ? state.intervalSeconds : seconds;
+  const lit = state?.enabled ? (PRESETS.includes(String(real)) ? String(real) : "custom") : intervalEl.value;
+  $("customRow").classList.toggle("hidden", intervalEl.value !== "custom");
+  document.querySelectorAll("[data-interval]").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.interval === lit)));
+  document.querySelector("[data-interval=custom]").textContent = lit === "custom" && real ? formatInterval(real) : "Custom";
+  showFieldError(customValue, $("customError"), error);
+  updateDisplay();
 }
 
 function formatInterval(seconds) {
-  if (seconds % 60 === 0) {
-    const mins = seconds / 60;
-    return `${mins} min`;
-  }
+  if (seconds % 3600 === 0) return `${seconds / 3600} hr`;
+  if (seconds % 60 === 0) return `${seconds / 60} min`;
   return `${seconds} sec`;
 }
 
+function showDigits(ms) {
+  const seconds = Math.max(0, Math.ceil(ms / 1000));
+  const hours = seconds >= 6000;
+  const total = hours ? Math.ceil(seconds / 60) : seconds;
+  const text = [Math.floor(total / 60), total % 60].map(n => String(n).padStart(2, "0")).join("");
+  $("countdown").dataset.unit = hours ? "hours" : "minutes";
+  const spoken = hours ? `${Math.floor(total / 60)} hours ${total % 60} minutes` : `${Math.floor(total / 60)} minutes ${total % 60} seconds`;
+  $("countdown").setAttribute("aria-label", `${spoken} until the next refresh`);
+  document.querySelectorAll("#countdown i").forEach((digit, i) => { if (digit.textContent !== text[i]) digit.textContent = text[i]; });
+}
+
+// The one moment that moves: each look plays its own when the page has just been refreshed.
+let refreshedTimer = null;
+function showRefreshed() {
+  document.body.classList.add("refreshed");
+  clearTimeout(refreshedTimer);
+  refreshedTimer = setTimeout(() => document.body.classList.remove("refreshed"), 900);
+}
+
 function updateDisplay() {
-  document.getElementById("changeCheckError").textContent = state?.changeCheckError || "";
-  startBtn.classList.toggle("hidden", Boolean(state?.enabled));
-  stopBtn.classList.toggle("hidden", !state?.enabled);
-  if (!state?.enabled) {
-    statusEl.textContent = "Countdown:";
-    countdownEl.textContent = formatRemaining(getSelectedSeconds() * 1000);
-    return;
-  }
+  const on = Boolean(state?.enabled);
+  const waiting = on && (Boolean(state.loadingSince) || !state.nextRefreshAt);
+  let caption = "Stopped";
+  if (waiting) caption = "Waiting for the page to load";
+  else if (on && state.slow) caption = "Running, but this page is slow to load";
+  else if (on) caption = state.autoStarted ? "Running, started by itself" : "Running";
 
-  statusEl.textContent = state.autoStarted ? "Auto-started · next refresh in" : "Next refresh in";
+  document.body.dataset.state = waiting ? "waiting" : on ? "running" : "stopped";
+  $("timerCaption").textContent = caption;
+  const left = waiting ? 0 : on ? Math.max(0, state.nextRefreshAt - Date.now()) : (readInterval().seconds || 0) * 1000;
+  showDigits(left);
+  const share = on ? Math.min(1, left / (state.intervalSeconds * 1000)) : 1;
+  document.body.dataset.left = Math.ceil(share * 4);
+  document.body.style.setProperty("--gone", (1 - share).toFixed(3));
+  // The same timer with a later deadline means a refresh just finished.
+  if (on && !waiting) {
+    if (lastDue && lastDue <= Date.now() && state.nextRefreshAt > lastDue) showRefreshed();
+    lastDue = state.nextRefreshAt;
+  } else if (!on) lastDue = 0;
 
-  if (!state.nextRefreshAt) {
-    countdownEl.textContent = "—";
-    statusEl.textContent = "Waiting for the selected page";
-  } else {
-    countdownEl.textContent = formatRemaining(state.nextRefreshAt - Date.now());
+  startBtn.classList.toggle("hidden", on);
+  stopBtn.classList.toggle("hidden", !on);
+  $("editPage").style.visibility = on ? "hidden" : ""; // Keeps its space so nothing jumps
+  $("changeCheckError").textContent = (on && state.changeCheckError) || "";
+
+  const ended = !on && state?.ended;
+  $("ended").classList.toggle("hidden", !ended);
+  if (ended) $("endedText").textContent = `This tab left ${shortName(state.targetUrl)}, so its timer stopped. Start will refresh the page it's on now.`;
+  showChanges();
+  showRunning();
+}
+
+function showChanges() {
+  const box = $("changes");
+  const wanted = JSON.stringify(changes);
+  if (box.dataset.shown === wanted) return;
+  box.dataset.shown = wanted;
+  box.classList.toggle("hidden", !changes.length);
+  box.replaceChildren(...changes.map(change => {
+    const line = document.createElement("p");
+    const go = document.createElement("button");
+    go.className = "text-button";
+    go.textContent = "Go to it";
+    go.setAttribute("aria-label", `Go to ${shortName(change.url)}`);
+    go.addEventListener("click", () => ask({ type: "GO_TO_TAB", tabId: change.tabId }));
+    line.append(`${shortName(change.url)} changed. `, go);
+    return line;
+  }));
+}
+
+function clockText(item) {
+  if (item.loading || !item.nextRefreshAt) return "loading";
+  const seconds = Math.max(0, Math.ceil((item.nextRefreshAt - Date.now()) / 1000));
+  return seconds < 6000 ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}` : `${Math.ceil(seconds / 3600)} hr`;
+}
+
+function button(className, text, label, onClick) {
+  const element = document.createElement("button");
+  element.className = className;
+  element.textContent = text;
+  if (label) element.setAttribute("aria-label", label);
+  element.addEventListener("click", onClick);
+  return element;
+}
+
+// Rows are only rebuilt when the timers change, so a button never disappears under the pointer.
+function showRunning() {
+  const list = $("runningList");
+  const wanted = JSON.stringify(running.map(item => [item.tabId, item.url, item.title]));
+  if (list.dataset.shown !== wanted) {
+    list.dataset.shown = wanted;
+    $("runningCount").textContent = running.length;
+    list.replaceChildren(...running.map(item => {
+      const row = document.createElement("div");
+      row.className = "item item-top";
+      const name = button("item-name", item.title || shortName(item.url), "", () => ask({ type: "GO_TO_TAB", tabId: item.tabId }));
+      name.title = `Go to ${item.url}`;
+      const time = document.createElement("span");
+      time.className = "item-time";
+      const stop = button("small-button", "Stop", `Stop ${item.title || shortName(item.url)}`, async () => {
+        await ask({ type: "STOP", tabId: item.tabId });
+        await refreshState();
+        $("running").querySelector("summary").focus();
+      });
+      row.append(name, time, stop);
+      return row;
+    }));
+    if (!running.length) list.innerHTML = '<div class="empty">No timers are running.</div>';
   }
+  list.querySelectorAll(".item-time").forEach((time, i) => { time.textContent = clockText(running[i]); });
 }
 
 async function refreshState() {
   if (!currentTabId) return;
 
-  const response = await chrome.runtime.sendMessage({
-    type: "GET_STATE",
-    tabId: currentTabId
-  });
-
+  const response = await chrome.runtime.sendMessage({ type: "GET_STATE", tabId: currentTabId });
   state = response.state;
+  changes = response.changes || [];
+  running = response.running || [];
+
+  // Only a real change to the timer moves the controls, so typing isn't disturbed.
+  const now = JSON.stringify([state?.enabled, state?.targetUrl, state?.intervalSeconds, state?.ended?.url]);
+  if (now !== lastSeen) {
+    lastSeen = now;
+    if (state?.enabled) selectedUrl = state.targetUrl;
+    else if (state?.ended) {
+      selectedUrl = webAddress(await getCurrentTab()) || state.ended.url;
+      say("");
+    }
+    if (state?.enabled || state?.ended) {
+      openEditor(false);
+      setIntervalUI(state.intervalSeconds);
+      updatePage();
+    } else if (state?.stopped && withoutHash(selectedUrl) === withoutHash(state.targetUrl)) {
+      setIntervalUI(state.intervalSeconds);
+    }
+    if (state?.ended && !state.ended.seen) await ask({ type: "SAW_ENDED", tabId: currentTabId });
+  }
   updateDisplay();
 }
 
@@ -117,216 +289,218 @@ async function renderHistory() {
   const response = await chrome.runtime.sendMessage({ type: "GET_HISTORY" });
   const history = response.history || [];
   historyItems = history;
-  document.getElementById("historyCount").textContent = history.length;
-
-  historyList.innerHTML = "";
+  $("historyCount").textContent = history.length;
 
   if (!history.length) {
-    historyList.innerHTML = '<div class="history-empty">No saved sites yet.</div>';
+    historyList.innerHTML = '<div class="empty">Pages you start are kept here.</div>';
     return;
   }
 
-  for (const item of history) {
-    const wrap = document.createElement("div");
-    wrap.className = "history-item";
-
+  historyList.replaceChildren(...history.map(item => {
+    const name = shortName(item.url);
+    const row = document.createElement("div");
+    row.className = "item";
     const top = document.createElement("div");
-    top.className = "history-top";
+    top.className = "item-top";
 
-    const main = document.createElement("div");
-    main.className = "history-main";
+    const label = document.createElement("span");
+    label.className = "item-name";
+    label.textContent = name;
+    label.title = item.url;
 
-    const url = document.createElement("div");
-    url.className = "history-url";
-    url.textContent = item.url;
-    url.title = item.url;
+    const time = document.createElement("span");
+    time.className = "item-time";
+    time.textContent = formatInterval(item.intervalSeconds);
 
-    const meta = document.createElement("div");
-    meta.className = "history-meta";
-    meta.textContent = `Last timer: ${formatInterval(item.intervalSeconds)}`;
-
-    main.appendChild(url);
-    main.appendChild(meta);
-
-    const actions = document.createElement("div");
-    actions.className = "history-actions";
-
-    const useBtn = document.createElement("button");
-    useBtn.className = "small-button";
-    useBtn.textContent = "Use";
-    useBtn.addEventListener("click", () => {
-      targetUrlEl.value = item.url;
+    const use = button("small-button", "Use", `Use ${name}`, () => {
+      if (state?.enabled) {
+        const same = withoutHash(item.url) === withoutHash(state.targetUrl);
+        say(same ? "This page is already being refreshed." : "Stop the timer first, then choose another page.");
+        return;
+      }
+      selectedUrl = item.url;
+      openEditor(false);
       setIntervalUI(item.intervalSeconds);
       updatePage();
-      messageEl.textContent = "Loaded saved site settings.";
+      say("Page chosen. Press Start when you're ready.");
     });
 
-    const removeBtn = document.createElement("button");
-    removeBtn.className = "small-button remove";
-    removeBtn.textContent = "×";
-    removeBtn.title = "Remove from history";
-    removeBtn.setAttribute("aria-label", `Remove ${item.url} from history`);
-    removeBtn.addEventListener("click", async () => {
-      await chrome.runtime.sendMessage({
-        type: "REMOVE_HISTORY",
-        targetUrl: item.url
-      });
+    const remove = button("small-button", "×", `Remove ${name} from recent pages`, async () => {
+      await ask({ type: "REMOVE_HISTORY", targetUrl: item.url });
       await renderHistory();
+      $("recent").querySelector("summary").focus();
     });
+    remove.title = "Remove";
+    top.append(label, time, use, remove);
 
-    actions.appendChild(useBtn);
-    actions.appendChild(removeBtn);
-
-    top.appendChild(main);
-    top.appendChild(actions);
-
-    const autoRow = document.createElement("label");
-    autoRow.className = "autostart-row";
-
+    const auto = document.createElement("label");
+    auto.className = "auto";
     const checkbox = document.createElement("input");
     checkbox.type = "checkbox";
     checkbox.checked = item.autoStart !== false;
     checkbox.addEventListener("change", async () => {
-      await chrome.runtime.sendMessage({
-        type: "SET_HISTORY_AUTOSTART",
-        targetUrl: item.url,
-        autoStart: checkbox.checked
-      });
+      await ask({ type: "SET_HISTORY_AUTOSTART", targetUrl: item.url, autoStart: checkbox.checked });
       item.autoStart = checkbox.checked;
-      updatePage();
+      if (withoutHash(item.url) === withoutHash(selectedUrl)) autoStartEl.checked = checkbox.checked;
     });
-
-    const autoText = document.createElement("span");
-    autoText.textContent = "Auto-start when this page is opened";
-
-    autoRow.appendChild(checkbox);
-    autoRow.appendChild(autoText);
-
-    wrap.appendChild(top);
-    wrap.appendChild(autoRow);
-    historyList.appendChild(wrap);
-  }
+    auto.append(checkbox, "Start when I open it");
+    row.append(top, auto);
+    return row;
+  }));
 }
 
 async function loadState() {
   const tab = await getCurrentTab();
   currentTabId = tab.id;
+  selectedUrl = webAddress(tab);
 
-  const response = await chrome.runtime.sendMessage({
-    type: "GET_STATE",
-    tabId: currentTabId
-  });
-
-  state = response.state;
-
-  if (state?.targetUrl) {
-    targetUrlEl.value = state.targetUrl;
-    setIntervalUI(state.intervalSeconds);
-  } else if (tab.url?.startsWith("http://") || tab.url?.startsWith("https://")) {
-    targetUrlEl.value = tab.url;
-  }
-
-  showCustomIfNeeded();
   await renderHistory();
+  await refreshState();
+  openEditor(false);
+  showInterval();
   updatePage();
 
   if (ticker) clearInterval(ticker);
-  ticker = setInterval(refreshState, 500);
+  ticker = setInterval(() => refreshState().catch(() => {}), 500);
 }
 
-intervalEl.addEventListener("change", showCustomIfNeeded);
-document.querySelectorAll("[data-interval]").forEach(button => button.addEventListener("click", () => {
-  intervalEl.value = button.dataset.interval;
-  showCustomIfNeeded();
-  if (state?.enabled) messageEl.textContent = "Stop and start again to apply the new interval.";
-}));
-customValue.addEventListener("input", showCustomIfNeeded);
-customUnit.addEventListener("change", showCustomIfNeeded);
-document.getElementById("editPage").addEventListener("click", () => {
-  const editor = document.getElementById("pageEditor");
-  editor.classList.toggle("hidden");
-  document.getElementById("editPage").setAttribute("aria-expanded", String(!editor.classList.contains("hidden")));
-  if (!editor.classList.contains("hidden")) targetUrlEl.focus();
-});
-document.getElementById("usePage").addEventListener("click", () => {
-  updatePage();
-  document.getElementById("pageEditor").classList.add("hidden");
-  document.getElementById("editPage").setAttribute("aria-expanded", "false");
-  if (state?.enabled) messageEl.textContent = "Stop and start again to refresh the selected page.";
-});
-autoStartEl.addEventListener("change", async () => {
-  await chrome.runtime.sendMessage({type:"SET_HISTORY_AUTOSTART",targetUrl:targetUrlEl.value,autoStart:autoStartEl.checked});
-  await renderHistory();
-});
-openOnChangeEl.addEventListener("change", async () => {
-  await chrome.runtime.sendMessage({type:"SET_OPEN_ON_CHANGE",tabId:currentTabId,targetUrl:targetUrlEl.value,openOnChange:openOnChangeEl.checked});
+async function applyInterval() {
+  const { seconds } = readInterval();
+  if (!state?.enabled || !seconds || seconds === state.intervalSeconds) return;
+  if (await ask({ type: "SET_INTERVAL", tabId: currentTabId, intervalSeconds: seconds })) {
+    say(`Now refreshing every ${formatInterval(seconds)}.`);
+  }
   await refreshState();
   await renderHistory();
+}
+
+document.querySelectorAll("[data-interval]").forEach(button => button.addEventListener("click", async () => {
+  const opening = button.dataset.interval === "custom" && intervalEl.value !== "custom";
+  intervalEl.value = button.dataset.interval;
+  if (state?.enabled && opening) {
+    fillCustom(state.intervalSeconds);
+    say("Type a time, then press Enter.");
+  }
+  showInterval();
+  await applyInterval();
+}));
+customValue.addEventListener("input", showInterval);
+customValue.addEventListener("change", applyInterval);
+customUnit.addEventListener("change", () => { showInterval(); applyInterval(); });
+
+function acceptAddress() {
+  const { url, error } = readAddress(targetUrlEl.value);
+  if (error) {
+    showFieldError(targetUrlEl, $("urlError"), error);
+    targetUrlEl.focus();
+    return false;
+  }
+  selectedUrl = url;
+  openEditor(false);
+  return true;
+}
+
+$("editPage").addEventListener("click", () => openEditor($("pageEditor").classList.contains("hidden")));
+$("usePage").addEventListener("click", () => { if (acceptAddress()) updatePage(); });
+targetUrlEl.addEventListener("input", () => showFieldError(targetUrlEl, $("urlError"), ""));
+
+autoStartEl.addEventListener("change", async () => {
+  await ask({ type: "SET_HISTORY_AUTOSTART", targetUrl: selectedUrl, autoStart: autoStartEl.checked });
+  await renderHistory();
 });
+
+async function saveChangeOptions() {
+  $("jumpRow").classList.toggle("hidden", !openOnChangeEl.checked);
+  await ask({
+    type: "SET_OPEN_ON_CHANGE",
+    tabId: currentTabId,
+    targetUrl: selectedUrl,
+    openOnChange: openOnChangeEl.checked,
+    jumpOnChange: jumpOnChangeEl.checked
+  });
+  await refreshState();
+  await renderHistory();
+}
+openOnChangeEl.addEventListener("change", saveChangeOptions);
+jumpOnChangeEl.addEventListener("change", saveChangeOptions);
+
+async function start(targetUrl, intervalSeconds, options) {
+  say("");
+  const response = await ask({ type: "START", tabId: currentTabId, intervalSeconds, targetUrl, ...options });
+  if (response) say(response.navigating ? "Opening the page. Its timer starts when it loads." : "");
+  await renderHistory();
+  await refreshState();
+}
 
 startBtn.addEventListener("click", async () => {
-  messageEl.textContent = "";
-
-  let targetUrl = targetUrlEl.value.trim();
-  if (!targetUrl) {
-    messageEl.textContent = "Choose a page first.";
-    document.getElementById("pageEditor").classList.remove("hidden");
-    document.getElementById("editPage").setAttribute("aria-expanded", "true");
-    targetUrlEl.focus();
+  const editing = !$("pageEditor").classList.contains("hidden");
+  if (editing) {
+    if (!acceptAddress()) return;
+    $("pageName").textContent = shortName(selectedUrl);
+    $("pageAddress").textContent = "";
+  } else if (!selectedUrl) {
+    openEditor(true);
+    showFieldError(targetUrlEl, $("urlError"), "Enter a page address.");
     return;
   }
 
-  if (!/^https?:\/\//i.test(targetUrl)) {
-    targetUrl = "https://" + targetUrl;
-  }
-
-  try {
-    targetUrl = new URL(targetUrl).toString();
-  } catch {
-    messageEl.textContent = "Please enter a valid page URL.";
+  const { seconds, error } = readInterval();
+  if (error) {
+    showInterval();
+    customValue.focus();
     return;
   }
 
-  const intervalSeconds = getSelectedSeconds();
-  if (!Number.isFinite(intervalSeconds) || !Number.isInteger(intervalSeconds) || intervalSeconds > 86400) {
-    messageEl.textContent = "Enter a whole-number interval between 5 seconds and 24 hours.";
-    return;
-  }
-
-  const response = await chrome.runtime.sendMessage({
-    type: "START",
-    tabId: currentTabId,
-    intervalSeconds,
-    targetUrl,
+  await start(selectedUrl, seconds, {
     autoStart: autoStartEl.checked,
-    openOnChange: openOnChangeEl.checked
+    openOnChange: openOnChangeEl.checked,
+    jumpOnChange: openOnChangeEl.checked && jumpOnChangeEl.checked
   });
+});
 
-  messageEl.textContent = response?.navigating
-    ? "Opening the selected page and starting its timer."
-    : "Auto refresh started and saved.";
-
-  await refreshState();
-  await renderHistory();
-  targetUrlEl.value = targetUrl;
-  updatePage();
+$("goBack").addEventListener("click", () => {
+  const saved = historyItems.find(item => withoutHash(item.url) === withoutHash(state.targetUrl));
+  return start(state.targetUrl, state.intervalSeconds, {
+    autoStart: saved?.autoStart !== false,
+    openOnChange: state.openOnChange,
+    jumpOnChange: state.jumpOnChange
+  });
 });
 
 stopBtn.addEventListener("click", async () => {
-  await chrome.runtime.sendMessage({
-    type: "STOP",
-    tabId: currentTabId
-  });
-
-  state = null;
-  messageEl.textContent = "Stopped for this tab. Saved site history remains.";
-  updateDisplay();
+  if (await ask({ type: "STOP", tabId: currentTabId })) say("Stopped. It stays stopped in this tab until you press Start.");
+  await refreshState();
 });
 
-clearHistoryBtn.addEventListener("click", async () => {
-  await chrome.runtime.sendMessage({ type: "CLEAR_HISTORY" });
+$("clearHistory").addEventListener("click", async () => {
+  if (await ask({ type: "CLEAR_HISTORY" })) say("Recent pages cleared.");
   await renderHistory();
-  messageEl.textContent = "Saved site history cleared.";
 });
 
-loadState().catch(() => { messageEl.textContent = "Could not load this tab. Close and reopen the popup to try again."; });
+// Fuse keeps Start beside the clock, and Split keeps it above the times. Moving the real button keeps Tab in the order you see.
+function placeStart() {
+  const look = document.documentElement.dataset.look;
+  $(look === "fuse" ? "clockRow" : look === "split" ? "aboveTimes" : "belowTimes").append(document.querySelector(".buttons"));
+  document.querySelectorAll("#looks button").forEach(button => button.setAttribute("aria-pressed", String(button.dataset.pick === look)));
+}
+
+$("looks").append(...Object.entries(LOOKS).map(([name, text]) => {
+  const pick = button("", text, "", () => {
+    localStorage.setItem("look", name);
+    useLook(name);
+    placeStart();
+  });
+  pick.dataset.pick = name;
+  return pick;
+}));
+placeStart();
+
+$("settingsButton").addEventListener("click", () => {
+  const hidden = $("settings").classList.toggle("hidden");
+  $("settingsButton").setAttribute("aria-expanded", String(!hidden));
+});
+$("version").textContent = chrome.runtime.getManifest().version;
+
+document.querySelector("[data-reload-extension]").addEventListener("click", () => chrome.runtime.reload());
+
+loadState().catch(() => say("Could not load this tab. Close and reopen the popup to try again.", true));

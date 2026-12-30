@@ -38,10 +38,12 @@ check('Shogan Auto Refresh', async ({ work, pics, problems, start }) => {
     if (visits !== stopped) problems.push('It kept refreshing after Stop');
     if (await badge()) problems.push('The countdown stayed on the icon after Stop');
 
-    await p.locator('#toggleFinish').click(); await sleep(500);
-    await p.screenshot({ path: path.join(pics, 'Popup, Previous style.png'), fullPage: true });
-    await p.locator('[data-design="classic"]').click(); await p.waitForURL('**/classic/popup.html'); await sleep(500);
-    await p.screenshot({ path: path.join(pics, 'Popup, Classic.png'), fullPage: true });
+    for (const look of await p.locator('#looks button').evaluateAll(all => all.map(b => b.dataset.pick))) {
+      await p.evaluate(name => localStorage.setItem('look', name), look); await p.reload(); await sleep(500);
+      await p.screenshot({ path: path.join(pics, `Popup, ${look}.png`), fullPage: true });
+    }
+    await p.evaluate(async id => { await chrome.tabs.reload(id); }, tabId); await sleep(6500);
+    if (visits !== stopped + 1 || await badge()) problems.push('Reloading the page by hand undid Stop');
   }
   await own;
 });

@@ -3,6 +3,17 @@ const REFRESH_PREFIX = "refresh_";
 const BADGE_PREFIX = "badge_";
 const HISTORY_KEY = "siteHistory";
 const MAX_HISTORY = 12;
+const UNSEEN_KEY = "changedTabs";
+const LOAD_LIMIT = 30000; // How long a page may keep loading before its timer carries on
+const IDLE_TITLE = "Shogan Auto Refresh";
+
+// Everything that changes saved data runs one at a time, so a Stop can't be undone by a reload finishing at that moment.
+let lastJob = Promise.resolve();
+function inOrder(job) {
+  const run = lastJob.then(job);
+  lastJob = run.catch(() => {});
+  return run;
+}
 
 function stateKey(tabId) { return `${STATE_PREFIX}${tabId}`; }
 function refreshAlarm(tabId) { return `${REFRESH_PREFIX}${tabId}`; }
@@ -44,7 +55,7 @@ function sameTarget(a, b) {
   return normalized(a) === normalized(b);
 }
 
-async function rememberSite(targetUrl, intervalSeconds, autoStart = true, openOnChange = false) {
+async function rememberSite(targetUrl, intervalSeconds, autoStart = true, openOnChange = false, jumpOnChange = false) {
   const url = normalized(targetUrl);
   const history = await getHistory();
   const filtered = history.filter(item => !sameTarget(item.url, url));
@@ -54,6 +65,7 @@ async function rememberSite(targetUrl, intervalSeconds, autoStart = true, openOn
     intervalSeconds,
     autoStart,
     openOnChange,
+    jumpOnChange,
     lastUsedAt: Date.now()
   });
 
@@ -75,17 +87,69 @@ async function clearTabAlarms(tabId) {
   await chrome.alarms.clear(badgeAlarm(tabId));
 }
 
+// Pages that changed and haven't been looked at yet: { tabId: url }
+async function getUnseen() {
+  return (await chrome.storage.local.get(UNSEEN_KEY))[UNSEEN_KEY] || {};
+}
+
+async function setUnseen(tabId, url) {
+  const unseen = await getUnseen();
+  if (unseen[tabId] === url || (!url && !unseen[tabId])) return;
+  if (url) unseen[tabId] = url;
+  else delete unseen[tabId];
+  await chrome.storage.local.set({ [UNSEEN_KEY]: unseen });
+  await showUnseen();
+}
+
+// The badge without a tab id shows on every tab that has no countdown of its own.
+async function showUnseen() {
+  const urls = Object.values(await getUnseen());
+  await chrome.action.setBadgeBackgroundColor({ color: "#1F5FA8" });
+  await chrome.action.setBadgeTextColor({ color: "#FFFFFF" });
+  await chrome.action.setBadgeText({ text: urls.length ? "NEW" : "" });
+  await chrome.action.setTitle({ title: urls.length ? `Page changed: ${urls.join(", ")}` : IDLE_TITLE });
+  const all = await chrome.storage.local.get(null);
+  for (const key of Object.keys(all)) {
+    if (key.startsWith(STATE_PREFIX)) await updateBadge(Number(key.slice(STATE_PREFIX.length)));
+  }
+}
+
 async function clearBadge(tabId) {
   try {
-    await chrome.action.setBadgeText({ tabId, text: "" });
-    await chrome.action.setTitle({ tabId, title: "Shogan Auto Refresh" });
+    await chrome.action.setBadgeText({ tabId });
+    await chrome.action.setTitle({ tabId, title: IDLE_TITLE });
+  } catch {}
+}
+
+async function setBadge(tabId, text, color, title) {
+  try {
+    await chrome.action.setBadgeBackgroundColor({ tabId, color });
+    await chrome.action.setBadgeTextColor({ tabId, color: "#FFFFFF" });
+    await chrome.action.setBadgeText({ tabId, text });
+    await chrome.action.setTitle({ tabId, title: `${IDLE_TITLE} — ${title}` });
   } catch {}
 }
 
 async function updateBadge(tabId) {
   const state = await getState(tabId);
-  if (!state?.enabled || !state.nextRefreshAt) {
+  if (state?.ended && !state.ended.seen) {
+    await setBadge(tabId, "!", "#555555", "stopped, this tab left the selected page");
+    return;
+  }
+  if (!state?.enabled) {
     await clearBadge(tabId);
+    return;
+  }
+
+  const unseen = Object.values(await getUnseen());
+  if (unseen.length) {
+    await setBadge(tabId, "NEW", "#1F5FA8", `page changed: ${unseen.join(", ")}`);
+    return;
+  }
+
+  // A normal reload keeps its number. Only a slow one shows that it is waiting.
+  if (!state.nextRefreshAt || (state.loadingSince && Date.now() - state.loadingSince > 5000)) {
+    await setBadge(tabId, "…", "#D71920", "waiting for the page to load");
     return;
   }
 
@@ -99,38 +163,56 @@ async function updateBadge(tabId) {
     text = mins < 100 ? `${mins}m` : "99+";
   }
 
-  try {
-    await chrome.action.setBadgeBackgroundColor({ tabId, color: "#D71920" });
-    await chrome.action.setBadgeTextColor({ tabId, color: "#FFFFFF" });
-    await chrome.action.setBadgeText({ tabId, text });
-    await chrome.action.setTitle({
-      tabId,
-      title: `Shogan Auto Refresh — ${remaining}s until refresh`
-    });
-  } catch {}
+  await setBadge(tabId, text, "#D71920", `${remaining}s until refresh`);
 }
 
-async function scheduleForTab(tabId, state) {
-  await clearTabAlarms(tabId);
-
-  const when = Date.now() + state.intervalSeconds * 1000;
-  state.nextRefreshAt = when;
-  await saveState(tabId, state);
-
+async function startAlarms(tabId, when) {
   await chrome.alarms.create(refreshAlarm(tabId), { when });
-
   await chrome.alarms.create(badgeAlarm(tabId), {
     delayInMinutes: 1 / 60,
     periodInMinutes: 1 / 60
   });
+}
 
+async function scheduleForTab(tabId, state) {
+  await clearTabAlarms(tabId);
+  state.nextRefreshAt = Date.now() + state.intervalSeconds * 1000;
+  state.loadingSince = null;
+  await saveState(tabId, state);
+  await startAlarms(tabId, state.nextRefreshAt);
   await updateBadge(tabId);
 }
 
-async function stopTab(tabId) {
+// While a page loads, the refresh alarm is the time limit. Finishing sooner replaces it with the normal timer.
+async function waitForLoad(tabId, state) {
   await clearTabAlarms(tabId);
-  await clearBadge(tabId);
+  state.loadingSince = Date.now();
+  await saveState(tabId, state);
+  await startAlarms(tabId, state.loadingSince + LOAD_LIMIT);
+  await updateBadge(tabId);
+}
+
+async function forgetTab(tabId) {
+  await clearTabAlarms(tabId);
   await removeState(tabId);
+  await clearBadge(tabId);
+  await setUnseen(tabId, null);
+}
+
+// Remembering the stop keeps auto-start from undoing it when the same tab is reloaded.
+async function stopTab(tabId) {
+  const state = await getState(tabId);
+  await forgetTab(tabId);
+  if (state?.enabled) {
+    await saveState(tabId, { enabled: false, stopped: true, targetUrl: state.targetUrl, intervalSeconds: state.intervalSeconds });
+  }
+}
+
+async function endMoved(tabId, state, url) {
+  await clearTabAlarms(tabId);
+  await setUnseen(tabId, null);
+  await saveState(tabId, { ...state, enabled: false, nextRefreshAt: null, loadingSince: null, ended: { url } });
+  await updateBadge(tabId);
 }
 
 // Runs in the page's isolated world. Only a digest leaves the page.
@@ -149,6 +231,18 @@ async function pageSignature() {
   return {url: location.href, hash: `${text.length}:${a >>> 0}:${b >>> 0}`};
 }
 
+// Jumps only when the page was steady before, so a clock or view counter can't keep pulling the tab forward.
+async function reportChange(tabId, tab, jump) {
+  const win = await chrome.windows.get(tab.windowId);
+  if (tab.active && win.focused) return;
+  if (jump) {
+    await chrome.tabs.update(tabId, { active: true });
+    await chrome.windows.update(tab.windowId, { focused: true });
+    return;
+  }
+  await setUnseen(tabId, tab.url);
+}
+
 const checkingTabs = new Set();
 async function checkPageChange(tabId) {
   if (checkingTabs.has(tabId)) return;
@@ -158,234 +252,287 @@ async function checkPageChange(tabId) {
   try {
     const [sample] = await chrome.scripting.executeScript({target:{tabId}, func:pageSignature});
     const result = sample?.result;
-    const current = await getState(tabId);
-    const tab = await chrome.tabs.get(tabId);
-    // Never revive stopped timers or act on a new page/session after an async read.
-    if (!current?.enabled || !current.openOnChange || current.watchId !== before.watchId ||
-        !result || !sameTarget(result.url, current.targetUrl) || !sameTarget(tab.url, current.targetUrl) || tab.status === "loading") return;
-    const changed = Boolean(current.pageHash && current.pageHash !== result.hash);
-    current.pageHash = result.hash;
-    current.changeCheckError = null;
-    await saveState(tabId, current);
-    if (changed) {
-      await chrome.tabs.update(tabId, {active:true});
-      await chrome.windows.update(tab.windowId, {focused:true});
-    }
-  } catch {
-    const current = await getState(tabId);
-    if (current?.openOnChange && current.watchId === before.watchId) {
-      current.changeCheckError = "Change detection is unavailable on this page.";
+    await inOrder(async () => {
+      const current = await getState(tabId);
+      const tab = await chrome.tabs.get(tabId);
+      // Never revive stopped timers or act on a new page/session after an async read.
+      if (!current?.enabled || !current.openOnChange || current.watchId !== before.watchId ||
+          !result || !sameTarget(result.url, current.targetUrl) || !sameTarget(tab.url, current.targetUrl) || tab.status === "loading") return;
+      const changed = Boolean(current.pageHash && current.pageHash !== result.hash);
+      const wasSteady = !current.changedLastTime;
+      current.pageHash = result.hash;
+      current.changedLastTime = changed;
+      current.changeCheckError = null;
       await saveState(tabId, current);
-    }
+      if (changed) await reportChange(tabId, tab, current.jumpOnChange === true && wasSteady);
+    });
+  } catch {
+    await inOrder(async () => {
+      const current = await getState(tabId);
+      if (current?.enabled && current.openOnChange && current.watchId === before.watchId) {
+        current.changeCheckError = "Change detection is unavailable on this page.";
+        await saveState(tabId, current);
+      }
+    });
   } finally { checkingTabs.delete(tabId); }
 }
 
 async function startSavedSiteIfMatched(tabId, tabUrl) {
-  if (!tabUrl?.startsWith("http://") && !tabUrl?.startsWith("https://")) return false;
+  if (!tabUrl?.startsWith("http://") && !tabUrl?.startsWith("https://")) return;
 
   const existing = await getState(tabId);
-
-  if (existing?.enabled && sameTarget(existing.targetUrl, tabUrl)) return true;
+  if ((existing?.enabled || existing?.stopped) && sameTarget(existing.targetUrl, tabUrl)) return;
 
   const saved = await findHistorySite(tabUrl);
-  if (!saved?.autoStart) return false;
+  if (!saved?.autoStart) return;
 
-  const state = {
+  await scheduleForTab(tabId, {
     enabled: true,
     intervalSeconds: saved.intervalSeconds,
     targetUrl: normalized(saved.url),
-    nextRefreshAt: null,
     autoStarted: true,
     openOnChange: saved.openOnChange === true,
+    jumpOnChange: saved.jumpOnChange === true,
     watchId: crypto.randomUUID()
-  };
-
-  await saveState(tabId, state);
-  await scheduleForTab(tabId, state);
-  await checkPageChange(tabId);
-  return true;
+  });
 }
+
+async function getRunning() {
+  const all = await chrome.storage.local.get(null);
+  const found = await Promise.all(Object.entries(all).map(async ([key, state]) => {
+    if (!key.startsWith(STATE_PREFIX) || !state?.enabled) return null;
+    const tabId = Number(key.slice(STATE_PREFIX.length));
+    try {
+      const { title } = await chrome.tabs.get(tabId);
+      return { tabId, url: state.targetUrl, title, nextRefreshAt: state.nextRefreshAt, loading: Boolean(state.loadingSince) };
+    } catch { return null; }
+  }));
+  return found.filter(Boolean);
+}
+
+function validInterval(seconds) {
+  return Number.isInteger(seconds) && seconds >= 5 && seconds <= 86400;
+}
+
+// Each returns what the popup should be told. Runs through inOrder.
+const actions = {
+  async START({ tabId, intervalSeconds, targetUrl, autoStart, openOnChange, jumpOnChange }) {
+    if (!validInterval(intervalSeconds)) return { ok: false, error: "Choose between 5 seconds and 24 hours." };
+    if (!/^https?:\/\//i.test(targetUrl)) return { ok: false, error: "That page can't be refreshed." };
+
+    const tab = await chrome.tabs.get(tabId);
+    const state = {
+      enabled: true,
+      intervalSeconds,
+      targetUrl: normalized(targetUrl),
+      nextRefreshAt: null,
+      autoStarted: false,
+      openOnChange: openOnChange === true,
+      jumpOnChange: jumpOnChange === true,
+      watchId: crypto.randomUUID()
+    };
+    const navigating = !sameTarget(tab.url || "", state.targetUrl);
+    if (navigating) {
+      await chrome.tabs.update(tabId, { url: state.targetUrl });
+      await waitForLoad(tabId, state);
+    } else {
+      await scheduleForTab(tabId, state);
+    }
+    await rememberSite(state.targetUrl, intervalSeconds, autoStart !== false, state.openOnChange, state.jumpOnChange);
+    return { navigating };
+  },
+
+  async SET_INTERVAL({ tabId, intervalSeconds }) {
+    if (!validInterval(intervalSeconds)) return { ok: false, error: "Choose between 5 seconds and 24 hours." };
+    const state = await getState(tabId);
+    if (!state?.enabled) return { ok: false, error: "The timer has already stopped." };
+    state.intervalSeconds = intervalSeconds;
+    if (state.loadingSince) await saveState(tabId, state);
+    else await scheduleForTab(tabId, state);
+    const history = await getHistory();
+    const item = history.find(x => sameTarget(x.url, state.targetUrl));
+    if (item) { item.intervalSeconds = intervalSeconds; await saveHistory(history); }
+  },
+
+  async SET_OPEN_ON_CHANGE({ tabId, targetUrl, openOnChange, jumpOnChange }) {
+    const history = await getHistory();
+    const item = history.find(x => sameTarget(x.url, targetUrl));
+    if (item) {
+      item.openOnChange = openOnChange === true;
+      item.jumpOnChange = jumpOnChange === true;
+      await saveHistory(history);
+    }
+    const current = await getState(tabId);
+    if (!current?.enabled || !sameTarget(current.targetUrl, targetUrl)) return;
+    if (current.openOnChange !== (openOnChange === true)) {
+      current.pageHash = null;
+      current.changedLastTime = false;
+      current.changeCheckError = null;
+      current.watchId = crypto.randomUUID();
+    }
+    current.openOnChange = openOnChange === true;
+    current.jumpOnChange = jumpOnChange === true;
+    await saveState(tabId, current);
+  },
+
+  async STOP({ tabId }) { await stopTab(tabId); },
+
+  // The popup has shown why the timer stopped, so the "!" has done its job.
+  async SAW_ENDED({ tabId }) {
+    const state = await getState(tabId);
+    if (!state?.ended) return;
+    state.ended.seen = true;
+    await saveState(tabId, state);
+    await updateBadge(tabId);
+  },
+
+  async GO_TO_TAB({ tabId }) {
+    const tab = await chrome.tabs.update(tabId, { active: true });
+    await chrome.windows.update(tab.windowId, { focused: true });
+    await setUnseen(tabId, null);
+  },
+
+  async REMOVE_HISTORY({ targetUrl }) { await removeHistorySite(targetUrl); },
+
+  async CLEAR_HISTORY() { await saveHistory([]); },
+
+  async SET_HISTORY_AUTOSTART({ targetUrl, autoStart }) {
+    const history = await getHistory();
+    const item = history.find(x => sameTarget(x.url, targetUrl));
+    if (item) item.autoStart = Boolean(autoStart);
+    await saveHistory(history);
+  }
+};
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   (async () => {
-    if (message.type === "START") {
-      const { tabId, intervalSeconds, targetUrl } = message;
-
-      const state = {
-        enabled: true,
-        intervalSeconds,
-        targetUrl: normalized(targetUrl),
-        nextRefreshAt: null,
-        autoStarted: false,
-        openOnChange: message.openOnChange === true,
-        watchId: crypto.randomUUID()
-      };
-
-      await rememberSite(state.targetUrl, intervalSeconds, message.autoStart !== false, state.openOnChange);
-      await saveState(tabId, state);
-
-      const tab = await chrome.tabs.get(tabId);
-
-      if (!sameTarget(tab.url || "", state.targetUrl)) {
-        await chrome.tabs.update(tabId, { url: state.targetUrl });
-        sendResponse({ ok: true, navigating: true });
-        return;
-      }
-
-      await scheduleForTab(tabId, state);
-      await checkPageChange(tabId);
-      sendResponse({ ok: true, navigating: false });
-      return;
-    }
-
-    if (message.type === "SET_OPEN_ON_CHANGE") {
-      const enabled = message.openOnChange === true;
-      const history = await getHistory();
-      const item = history.find(x => sameTarget(x.url, message.targetUrl));
-      if (item) { item.openOnChange = enabled; await saveHistory(history); }
-      const current = await getState(message.tabId);
-      if (current?.enabled && sameTarget(current.targetUrl, message.targetUrl)) {
-        current.openOnChange = enabled;
-        current.pageHash = null;
-        current.changeCheckError = null;
-        current.watchId = crypto.randomUUID();
-        await saveState(message.tabId, current);
-        await checkPageChange(message.tabId);
-      }
-      sendResponse({ok:true});
-      return;
-    }
-
-    if (message.type === "STOP") {
-      await stopTab(message.tabId);
-      sendResponse({ ok: true });
-      return;
-    }
-
     if (message.type === "GET_STATE") {
-      sendResponse({ ok: true, state: await getState(message.tabId) });
-      return;
+      const changes = Object.entries(await getUnseen()).map(([id, url]) => ({ tabId: Number(id), url }));
+      return { state: await getState(message.tabId), changes, running: await getRunning() };
     }
+    if (message.type === "GET_HISTORY") return { history: await getHistory() };
 
-    if (message.type === "GET_HISTORY") {
-      sendResponse({ ok: true, history: await getHistory() });
-      return;
-    }
-
-    if (message.type === "REMOVE_HISTORY") {
-      await removeHistorySite(message.targetUrl);
-      sendResponse({ ok: true, history: await getHistory() });
-      return;
-    }
-
-    if (message.type === "CLEAR_HISTORY") {
-      await saveHistory([]);
-      sendResponse({ ok: true, history: [] });
-      return;
-    }
-
-    if (message.type === "SET_HISTORY_AUTOSTART") {
-      const history = await getHistory();
-      const item = history.find(x => sameTarget(x.url, message.targetUrl));
-      if (item) item.autoStart = Boolean(message.autoStart);
-      await saveHistory(history);
-      sendResponse({ ok: true, history });
-      return;
-    }
-  })();
+    const result = await inOrder(() => actions[message.type](message));
+    if (message.type === "START" || message.type === "SET_OPEN_ON_CHANGE") checkPageChange(message.tabId);
+    return result;
+  })().then(
+    result => sendResponse({ ok: true, ...result }),
+    () => sendResponse({ ok: false, error: "That didn't work. Close this and try again." })
+  );
 
   return true;
 });
 
-chrome.alarms.onAlarm.addListener(async (alarm) => {
-  if (alarm.name.startsWith(REFRESH_PREFIX)) {
-    const tabId = Number(alarm.name.slice(REFRESH_PREFIX.length));
-    const state = await getState(tabId);
-    if (!state?.enabled) return;
+async function refreshNow(tabId) {
+  const state = await getState(tabId);
+  if (!state?.enabled) return;
 
-    try {
-      const tab = await chrome.tabs.get(tabId);
+  let tab;
+  try { tab = await chrome.tabs.get(tabId); } catch { await forgetTab(tabId); return; }
 
-      if (!sameTarget(tab.url || "", state.targetUrl)) {
-        await clearTabAlarms(tabId);
-        state.nextRefreshAt = null;
-        await saveState(tabId, state);
-
-        await chrome.action.setBadgeText({ tabId, text: "!" });
-        await chrome.action.setBadgeBackgroundColor({ tabId, color: "#555555" });
-        await chrome.action.setTitle({
-          tabId,
-          title: "Shogan Auto Refresh — tab is not on the selected page"
-        });
-        return;
-      }
-
-      // Keep the numeric badge stable through the reload handoff.
-      await updateBadge(tabId);
-      await chrome.tabs.reload(tabId);
-    } catch {
-      await stopTab(tabId);
+  if (!sameTarget(tab.url || "", state.targetUrl)) {
+    // The selected page never answered, so ask for it again.
+    if (state.loadingSince && tab.status === "loading") {
+      await chrome.tabs.update(tabId, { url: state.targetUrl });
+      state.slow = true;
+      await waitForLoad(tabId, state);
+    } else {
+      await endMoved(tabId, state, tab.url);
     }
     return;
   }
 
+  if (state.loadingSince) {
+    state.slow = true;
+    await scheduleForTab(tabId, state);
+    return;
+  }
+
+  await waitForLoad(tabId, state);
+  try { await chrome.tabs.reload(tabId); } catch { await forgetTab(tabId); }
+}
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name.startsWith(REFRESH_PREFIX)) {
+    return inOrder(() => refreshNow(Number(alarm.name.slice(REFRESH_PREFIX.length))));
+  }
   if (alarm.name.startsWith(BADGE_PREFIX)) {
-    const tabId = Number(alarm.name.slice(BADGE_PREFIX.length));
-    await updateBadge(tabId);
+    return inOrder(() => updateBadge(Number(alarm.name.slice(BADGE_PREFIX.length))));
   }
 });
 
-chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
-  if (changeInfo.status === "loading") {
-    // Navigation can reset tab-specific action presentation in the browser.
-    await updateBadge(tabId);
-    return;
-  }
-  if (changeInfo.status !== "complete") return;
+async function pageLoaded(tabId) {
+  let tab;
+  try { tab = await chrome.tabs.get(tabId); } catch { return; }
+  if (tab.status !== "complete") return; // Already on its way somewhere else
 
   const state = await getState(tabId);
-
-  if (state?.enabled && tab.url && sameTarget(tab.url, state.targetUrl)) {
-    await scheduleForTab(tabId, state);
-    await checkPageChange(tabId);
-    return;
-  }
-
-  if (state?.enabled && tab.url && !sameTarget(tab.url, state.targetUrl)) {
-    await clearTabAlarms(tabId);
-    await clearBadge(tabId);
+  if (state?.enabled) {
+    if (sameTarget(tab.url || "", state.targetUrl)) {
+      state.slow = false;
+      await scheduleForTab(tabId, state);
+      return;
+    }
+    await endMoved(tabId, state, tab.url);
+  } else if (state?.ended?.seen && !sameTarget(tab.url || "", state.ended.url)) {
     await removeState(tabId);
   }
-
   await startSavedSiteIfMatched(tabId, tab.url);
+}
+
+chrome.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
+  // Navigation can reset tab-specific action presentation in the browser.
+  if (changeInfo.status === "loading") await inOrder(() => updateBadge(tabId));
+  if (changeInfo.status !== "complete") return;
+  await inOrder(() => pageLoaded(tabId));
+  await checkPageChange(tabId);
 });
 
-chrome.tabs.onRemoved.addListener(async (tabId) => {
-  await stopTab(tabId);
-});
+chrome.tabs.onRemoved.addListener((tabId) => inOrder(() => forgetTab(tabId)));
 
-async function restore() {
+chrome.tabs.onActivated.addListener(({ tabId }) => inOrder(() => setUnseen(tabId, null)));
+
+chrome.windows.onFocusChanged.addListener((windowId) => inOrder(async () => {
+  if (windowId === chrome.windows.WINDOW_ID_NONE) return;
+  const [tab] = await chrome.tabs.query({ active: true, windowId });
+  if (tab) await setUnseen(tab.id, null);
+}));
+
+// Runs every time the browser wakes this script, so timers that are still going keep their time.
+async function restore(browserStarted) {
+  if (browserStarted) await chrome.storage.local.remove(UNSEEN_KEY);
   const all = await chrome.storage.local.get(null);
 
   for (const [key, state] of Object.entries(all)) {
-    if (!key.startsWith(STATE_PREFIX) || !state?.enabled) continue;
-
+    if (!key.startsWith(STATE_PREFIX)) continue;
     const tabId = Number(key.slice(STATE_PREFIX.length));
 
-    try {
-      const tab = await chrome.tabs.get(tabId);
-      if (sameTarget(tab.url || "", state.targetUrl)) {
-        await scheduleForTab(tabId, state);
-      } else {
-        await stopTab(tabId);
-        await startSavedSiteIfMatched(tabId, tab.url);
-      }
-    } catch {
-      await stopTab(tabId);
+    let tab;
+    try { tab = await chrome.tabs.get(tabId); } catch { await forgetTab(tabId); continue; }
+
+    if (!state?.enabled) {
+      // Tab numbers start over with the browser, so old notes would land on the wrong tab.
+      if (browserStarted) await forgetTab(tabId);
+      else await updateBadge(tabId);
+      continue;
     }
+
+    const onPage = sameTarget(tab.url || "", state.targetUrl);
+    if (!onPage && !(state.loadingSince && tab.status === "loading")) {
+      if (browserStarted) await forgetTab(tabId);
+      else await endMoved(tabId, state, tab.url);
+      await startSavedSiteIfMatched(tabId, tab.url);
+      continue;
+    }
+
+    if (!await chrome.alarms.get(refreshAlarm(tabId))) {
+      const due = state.loadingSince ? state.loadingSince + LOAD_LIMIT : state.nextRefreshAt || 0;
+      await startAlarms(tabId, Math.max(due, Date.now() + 1000));
+    }
+    await updateBadge(tabId);
   }
+  await showUnseen();
 }
 
-chrome.runtime.onStartup.addListener(restore);
-chrome.runtime.onInstalled.addListener(restore);
-restore();
+chrome.runtime.onStartup.addListener(() => inOrder(() => restore(true)));
+inOrder(() => restore(false));

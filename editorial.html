@@ -4,31 +4,50 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Auto Refresh</title>
-  <link rel="stylesheet" href="fonts/fonts.css">
-  <link id="popupStyle" rel="stylesheet" href="editorial.css">
-  <link rel="stylesheet" href="typography.css">
-  <link id="floatingStyle" rel="stylesheet" href="floating.css">
-  <script src="design.js"></script>
+  <link rel="stylesheet" href="editorial.css">
+  <script src="theme.js"></script>
 </head>
-<body><main>
-  <header style="justify-content:center;text-align:center"><h1><span class="header-auto">AUTO</span> <span class="header-title">Refresh</span></h1></header>
-  <section class="page-section" aria-label="Selected page">
-    <div class="page-heading"><div><span class="eyebrow">Page to refresh</span><p id="pageName">Choose a page</p></div><button id="editPage" class="text-button" aria-expanded="false" aria-controls="pageEditor">Edit</button></div>
-    <div id="pageEditor" class="hidden"><label for="targetUrl">Page URL</label><input id="targetUrl" type="url" placeholder="https://example.com/page"><button id="usePage" class="text-button">Use this page</button></div>
+<body data-state="stopped">
+<svg class="shapes" aria-hidden="true"><defs>
+  <g id="starShape"><path fill="#ff5a5f" d="M181 0 121 215 181 275Z"/><path fill="#fafbfc" d="M181 0 245 210 181 275Z"/><path fill="#e1121f" d="M0 275 121 215 181 275Z"/><path fill="#8c0610" d="M0 275 120 325 181 275Z"/><path fill="#c4c8cf" d="M360 275 245 210 181 275Z"/><path fill="#6f747d" d="M360 275 240 325 181 275Z"/><path fill="#b20a16" d="M181 556 120 325 181 275Z"/><path fill="#9aa0a9" d="M181 556 240 325 181 275Z"/></g>
+  <linearGradient id="silver" x2="1" y2="1"><stop offset="0" stop-color="#8d929b"/><stop offset=".35" stop-color="#f3f5f7"/><stop offset=".6" stop-color="#a5abb4"/><stop offset="1" stop-color="#5d626b"/></linearGradient>
+  <linearGradient id="red" x2="1" y2="1"><stop offset="0" stop-color="#ff2f3c"/><stop offset=".45" stop-color="#d40a18"/><stop offset="1" stop-color="#6c040c"/></linearGradient>
+</defs></svg>
+<main>
+  <header><svg class="mark" viewBox="0 0 360 556" aria-hidden="true"><use href="#starShape"/></svg><h1>Auto Refresh</h1><span id="version"></span><button id="settingsButton" type="button" aria-label="Settings" aria-expanded="false" aria-controls="settings"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button></header>
+  <section id="settings" class="hidden" aria-label="Settings">
+    <span id="lookLabel">Look</span>
+    <div id="looks" class="choices" role="group" aria-labelledby="lookLabel"></div>
+    <button type="button" class="text-button" data-reload-extension title="Reloads the extension and closes this popup">Reload extension</button>
   </section>
-  <section class="timer" aria-label="Refresh timer"><span id="status" class="eyebrow">Countdown:</span><div id="countdown" role="timer" aria-label="Time until next refresh">01:00</div><span id="timerCaption">until the next refresh</span></section>
-  <div class="interval-heading"><span>Refresh every</span><span id="intervalLabel">1 min</span></div>
-  <select id="interval" class="hidden" aria-label="Refresh interval"><option value="5">5 seconds</option><option value="30">30 seconds</option><option value="60" selected>1 minute</option><option value="120">2 minutes</option><option value="300">5 minutes</option><option value="600">10 minutes</option><option value="custom">Custom</option></select>
-  <div class="presets" role="group" aria-label="Refresh interval"><button data-interval="5" aria-pressed="false">5s</button><button data-interval="30" aria-pressed="false">30s</button><button data-interval="60" aria-pressed="true">1m</button><button data-interval="120" aria-pressed="false">2m</button><button data-interval="300" aria-pressed="false">5m</button><button data-interval="600" aria-pressed="false">10m</button></div>
-  <button class="custom" data-interval="custom" aria-pressed="false">Custom interval</button>
-  <div id="customRow" class="hidden"><label for="customValue">Custom interval<input id="customValue" type="number" min="1" step="1" value="15"></label><label for="customUnit">Unit<select id="customUnit"><option value="1">seconds</option><option value="60">minutes</option></select></label></div>
-  <div class="buttons"><button id="start">Start refreshing <span aria-hidden="true">↗</span></button><button id="stop" class="hidden">Stop refreshing <span aria-hidden="true">■</span></button></div>
-  <div class="options"><label class="autostart-row main-auto"><input id="autoStart" type="checkbox" checked><span>Start automatically when reopened</span></label>
-  <label class="autostart-row"><input id="openOnChange" type="checkbox"><span>Open tab when page changes</span></label>
+  <div class="panel">
+    <section class="page-section" aria-label="Selected page">
+      <div class="page-heading"><div class="page-text"><p id="pageName">Choose a page</p><p id="pageAddress"></p></div><button id="editPage" class="text-button" aria-expanded="false" aria-controls="pageEditor">Edit</button></div>
+      <div id="pageEditor" class="hidden"><label for="targetUrl">Page address</label><input id="targetUrl" type="url" placeholder="https://example.com/page" aria-describedby="urlError"><p id="urlError" class="field-error" role="alert"></p><button id="usePage" class="text-button">Use this page</button></div>
+    </section>
+    <div id="clockRow">
+      <section class="clock" aria-label="Refresh timer">
+        <svg class="blades" viewBox="-400 0 1700 1225" aria-hidden="true"><g class="blade s1"><polygon class="edge" points="558,35 400,285 155,440 155,470 258,533 172,577 278,640 185,643 32,535 32,392"/><polygon class="off" points="558,35 400,285 155,440 155,470 258,533 172,577 278,640 185,643 32,535 32,392"/><polygon class="lit silver" points="558,35 400,285 155,440 155,470 258,533 172,577 278,640 185,643 32,535 32,392"/></g><g class="blade s2"><polygon class="edge" points="32,590 75,612 410,877 340,985 32,750"/><polygon class="off" points="32,590 75,612 410,877 340,985 32,750"/><polygon class="lit silver" points="32,590 75,612 410,877 340,985 32,750"/></g><g class="blade r1"><polygon class="edge" points="518,190 862,410 862,570 845,535 465,287"/><polygon class="off" points="518,190 862,410 862,570 845,535 465,287"/><polygon class="lit red" points="518,190 862,410 862,570 845,535 465,287"/></g><g class="blade r2"><polygon class="edge" points="298,1185 490,915 735,745 738,705 607,625 705,580 595,528 712,528 872,645 872,780"/><polygon class="off" points="298,1185 490,915 735,745 738,705 607,625 705,580 595,528 712,528 872,645 872,780"/><polygon class="lit red" points="298,1185 490,915 735,745 738,705 607,625 705,580 595,528 712,528 872,645 872,780"/></g></svg>
+        <div id="countdown" role="timer" aria-label="Time until next refresh"><span class="pair"><i></i><i></i></span><span class="colon">:</span><span class="pair"><i></i><i></i></span></div>
+        <svg class="hub" viewBox="0 0 360 556" aria-hidden="true"><use href="#starShape"/></svg>
+      </section>
+    </div>
+    <div class="line" aria-hidden="true"><svg class="marker" viewBox="0 0 360 556" aria-hidden="true"><use href="#starShape"/></svg></div>
+    <p id="timerCaption">Stopped</p>
   </div>
+  <div id="ended" class="notice hidden" role="status"><p id="endedText"></p><button id="goBack" class="text-button">Go back and restart</button></div>
+  <div id="aboveTimes"></div>
+  <select id="interval" class="hidden" aria-label="Refresh interval"><option value="5">5 seconds</option><option value="30">30 seconds</option><option value="60" selected>1 minute</option><option value="120">2 minutes</option><option value="300">5 minutes</option><option value="600">10 minutes</option><option value="custom">Custom</option></select>
+  <div class="choices times" role="group" aria-label="Refresh every"><button data-interval="5" aria-pressed="false">5s</button><button data-interval="30" aria-pressed="false">30s</button><button data-interval="60" aria-pressed="false">1m</button><button data-interval="120" aria-pressed="false">2m</button><button data-interval="300" aria-pressed="false">5m</button><button data-interval="600" aria-pressed="false">10m</button><button data-interval="custom" aria-pressed="false">Custom</button></div>
+  <div id="customRow" class="hidden"><label for="customValue">Refresh every<input id="customValue" type="number" min="1" step="1" value="15" aria-describedby="customError"></label><label for="customUnit">Unit<select id="customUnit"><option value="1">seconds</option><option value="60">minutes</option></select></label><p id="customError" class="field-error" role="alert"></p></div>
+  <div id="belowTimes"><div class="buttons"><button id="start">Start<span class="more"> refreshing</span></button><button id="stop" class="hidden">Stop</button></div></div>
+  <div class="options"><label><input id="autoStart" type="checkbox" checked><span>Start when I open this page</span></label>
+  <label><input id="openOnChange" type="checkbox"><span>Tell me when it changes</span></label>
+  <label id="jumpRow" class="hidden"><input id="jumpOnChange" type="checkbox"><span>Also jump to that tab</span></label></div>
+  <div id="changes" class="notice hidden" role="status"></div>
   <p id="changeCheckError" class="message" role="status"></p>
   <p id="message" class="message" role="status"></p>
-  <details class="history-section"><summary>Recent pages <span id="historyCount">0</span></summary><div class="history-header"><span>Saved pages &amp; intervals</span><button id="clearHistory" class="text-button">Clear all</button></div><div id="historyList" class="history-list"></div></details>
-  <footer><button type="button" class="text-button" data-reload-extension title="Reloads the extension and closes this popup">Reload extension</button><button type="button" class="text-button" id="toggleFinish">Previous style</button><a href="classic/popup.html" data-design="classic">Classic design</a></footer>
+  <details id="running"><summary>Running now <span id="runningCount">0</span></summary><div id="runningList" class="list"></div></details>
+  <details id="recent"><summary>Recent pages <span id="historyCount">0</span></summary><div id="historyList" class="list"></div><button id="clearHistory" class="text-button">Clear all</button></details>
 </main><script src="editorial.js"></script></body>
 </html>

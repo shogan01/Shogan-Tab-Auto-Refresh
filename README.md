@@ -11,14 +11,17 @@ Shogan Auto Refresh was built to stay simple: choose a page, choose a timer, sta
 - Choose a specific page URL to monitor
 - Continue refreshing while the tab is in the background
 - Live countdown on the extension toolbar badge
-- **Recent Sites** history
+- **Recent pages** history
 - Remembers the last refresh interval used for saved sites
 - Optional **Auto-start** when a saved page is opened
 - Start or stop refreshing at any time
 - Stores settings and history locally in Chrome
-- Compact popup with Josefin Sans countdown, light/dark appearance, and Classic design fallback
+- Compact popup with a large countdown that shows whether the timer is stopped, running or waiting
+- Four looks to choose from, behind the settings button: **Blades**, **Split**, **Fuse** and **Steel**
+- **Running now** lists every timer, with a button to go to or stop each one
 - Reload extension directly from the popup
-- Optional **Open tab when page changes**, off by default for each page
+- Optional **Tell me when the page changes**: a NEW badge on the toolbar icon, off by default for each page. **Also jump to that tab** brings it forward too
+- Says why when a timer stops because the tab went to another page
 - No account, subscription, or external service required
 
 ## Current Version
@@ -44,15 +47,15 @@ Shogan Auto Refresh was built to stay simple: choose a page, choose a timer, sta
 2. Click the **Shogan Auto Refresh** toolbar icon.
 3. Confirm or enter the page URL.
 4. Choose a refresh interval.
-5. Click **Start**.
+5. Click **Start refreshing**.
 
 The extension will keep refreshing the selected page until you stop it or navigate away from that saved target.
 
-### Recent Sites and Auto-start
+### Recent pages and Auto-start
 
 When you start refreshing a page, Shogan Auto Refresh remembers the page and its last timer.
 
-Saved pages appear under **Recent Sites**. Auto-start can be enabled or disabled for each saved page.
+Saved pages appear under **Recent pages**. Auto-start can be enabled or disabled for each saved page.
 
 When Auto-start is enabled, opening that exact saved page will automatically restart its remembered refresh timer.
 
@@ -85,8 +88,9 @@ Stable versions are published through the repository's **Releases** section.
 
 Keep automatic page refreshing straightforward, useful, and free without unnecessary complexity or subscription features.
 
-### Dropdown appearance
-Use **Previous style** in the popup footer to restore the pre-metallic compact theme. Your choice is remembered. **Metallic style** switches back, and **Classic design** remains available.
+### Page changes
+
+The check compares the text of the page after each refresh, so clocks, ads and counters count as changes. A page that changes every time only jumps forward once. It can miss changes that are only pictures or that load late. Page text is never stored, only a short fingerprint of it.
 
 ## Release history
 
