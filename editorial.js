@@ -40,12 +40,31 @@ async function ask(message) {
 
 // Matches normalized() in background.js.
 function pageKey(value) {
-  try { const url = new URL(value); if (!/^#[!/]/.test(url.hash)) url.hash = ""; return url.href; } catch { return value; }
+  try { const url = new URL(value); url.username = url.password = ""; if (!/^#[!/]/.test(url.hash)) url.hash = ""; return url.href; } catch { return value; }
 }
 
+// What is shown on screen. Anything after "?" can hold a private code, so it stays hidden. Matches shortName() in background.js.
 function shortName(value) {
-  try { const url = new URL(value); return url.host + (url.pathname === "/" ? "" : url.pathname) + url.search + url.hash; }
-  catch { return ""; }
+  try {
+    const url = new URL(value);
+    const place = /^#[!/]/.test(url.hash) ? url.hash : "";
+    return (url.host + (url.pathname === "/" ? "" : url.pathname) + url.search + place).replace(/\?.*/, "?…");
+  } catch { return ""; }
+}
+
+// Titles can hold an address too, which would show what shortName() hides. A page without a title gets its address as one.
+function pageTitle(title, address) {
+  try { if (!/\s/.test(title) && title.includes(new URL(address).host)) return ""; } catch {}
+  return (title || "").replace(/(\S*[./:]\S*?)\?\S+/g, "$1?…");
+}
+
+// Asks the browser to let this extension read one site. It answers at once if that was already allowed.
+// Must be called straight from a click, before waiting for anything.
+function allowReading(address) {
+  try {
+    const { protocol, hostname } = new URL(address);
+    return chrome.permissions.request({ origins: [`${protocol}//${hostname}/*`] }).catch(() => false);
+  } catch { return Promise.resolve(false); }
 }
 
 // Gives back { url } or { error }.
@@ -57,6 +76,7 @@ function readAddress(text) {
   if (!/\s/.test(typed)) try { url = new URL(hasScheme ? typed : "https://" + typed); } catch {}
   // Names without a dot are only for home networks, so they need http:// typed out.
   const known = url && (hasScheme || url.hostname.includes(".") || url.hostname === "localhost" || url.hostname.startsWith("["));
+  if (url?.username || url?.password) return { error: "Take the name and password out of the address." };
   return known ? { url: url.href } : { error: "That isn't a page address. Try something like example.com/page." };
 }
 
@@ -102,10 +122,10 @@ function showSavedInterval(otherwise) {
 function updatePage() {
   const name = $("pageName");
   const address = $("pageAddress");
-  const title = pageKey(currentTab?.url) === pageKey(selectedUrl) ? currentTab?.title : "";
+  const title = pageKey(currentTab?.url) === pageKey(selectedUrl) ? pageTitle(currentTab?.title, currentTab?.url) : "";
   name.textContent = (selectedUrl && title) || shortName(selectedUrl) || "Choose a page";
   address.textContent = name.textContent === shortName(selectedUrl) ? "" : shortName(selectedUrl);
-  name.title = address.title = selectedUrl;
+  name.title = address.title = shortName(selectedUrl);
   address.classList.toggle("hint", !selectedUrl);
   if (!selectedUrl) address.textContent = "This tab can't be refreshed. Press Edit to enter an address, or use a recent page.";
   const saved = savedFor(selectedUrl);
@@ -123,7 +143,10 @@ async function getCurrentTab() {
 }
 
 function webAddress(tab) {
-  return /^https?:\/\//i.test(tab?.url || "") ? tab.url : "";
+  if (!/^https?:\/\//i.test(tab?.url || "")) return "";
+  const url = new URL(tab.url);
+  url.username = url.password = "";
+  return url.href;
 }
 
 let pickedTime = false; // Whether the time on show was picked by hand, not filled in
@@ -186,6 +209,7 @@ function updateDisplay() {
   const waiting = on && (Boolean(state.loadingSince) || !state.nextRefreshAt);
   let caption = "Stopped";
   if (waiting) caption = "Waiting for the page to load";
+  else if (on && state.fails) caption = "Page not loading, so trying less often";
   else if (on && state.slow) caption = "Running, but this page is slow to load";
   else if (on) caption = "Running";
 
@@ -257,11 +281,12 @@ function showRunning() {
     list.replaceChildren(...running.map(item => {
       const row = document.createElement("div");
       row.className = "item item-top";
-      const name = button("item-name", item.title || shortName(item.url), "", () => ask({ type: "GO_TO_TAB", tabId: item.tabId }));
-      name.title = `Go to ${item.url}`;
+      const title = pageTitle(item.title, item.tabUrl || item.url) || shortName(item.url);
+      const name = button("item-name", title, "", () => ask({ type: "GO_TO_TAB", tabId: item.tabId }));
+      name.title = `Go to ${shortName(item.url)}`;
       const time = document.createElement("span");
       time.className = "item-time";
-      const stop = button("small-button", "Stop", `Stop ${item.title || shortName(item.url)}`, async () => {
+      const stop = button("small-button", "Stop", `Stop ${title}`, async () => {
         await ask({ type: "STOP", tabId: item.tabId });
         await refreshState();
         $("running").querySelector("summary").focus();
@@ -326,7 +351,7 @@ async function renderHistory() {
     const label = document.createElement("span");
     label.className = "item-name";
     label.textContent = name;
-    label.title = item.url;
+    label.title = name;
 
     const time = document.createElement("span");
     time.className = "item-time";
@@ -359,7 +384,10 @@ async function renderHistory() {
     checkbox.type = "checkbox";
     checkbox.checked = item.autoStart !== false;
     checkbox.addEventListener("change", async () => {
-      await ask({ type: "SET_HISTORY_AUTOSTART", targetUrl: item.url, autoStart: checkbox.checked });
+      if (!await ask({ type: "SET_HISTORY_AUTOSTART", tabId: currentTabId, targetUrl: item.url, autoStart: checkbox.checked })) {
+        checkbox.checked = !checkbox.checked;
+        return;
+      }
       item.autoStart = checkbox.checked;
       if (pageKey(item.url) === pageKey(selectedUrl)) autoStartEl.checked = checkbox.checked;
     });
@@ -373,8 +401,9 @@ let removed = {};
 function offerUndo(text, items, itemDrafts = []) {
   removed = { items, drafts: itemDrafts };
   $("undoText").textContent = text;
-  $("undoRow").classList.toggle("hidden", !items.length);
-  if (items.length) $("undo").focus();
+  const any = items.length + itemDrafts.length > 0;
+  $("undoRow").classList.toggle("hidden", !any);
+  if (any) $("undo").focus();
 }
 
 $("undo").addEventListener("click", async () => {
@@ -453,29 +482,43 @@ $("usePage").addEventListener("click", () => {
 targetUrlEl.addEventListener("input", () => showFieldError(targetUrlEl, $("urlError"), ""));
 
 autoStartEl.addEventListener("change", async () => {
-  await ask({ type: "SET_HISTORY_AUTOSTART", targetUrl: selectedUrl, autoStart: autoStartEl.checked });
+  if (!await ask({ type: "SET_HISTORY_AUTOSTART", tabId: currentTabId, targetUrl: selectedUrl, autoStart: autoStartEl.checked })) updatePage();
   await renderHistory();
 });
 
 async function saveChangeOptions() {
-  $("jumpRow").classList.toggle("hidden", !openOnChangeEl.checked);
-  await ask({
+  const wanted = openOnChangeEl.checked;
+  $("jumpRow").classList.toggle("hidden", !wanted);
+  // The browser's question can close this popup, so the choice is saved without waiting for the answer.
+  const allowed = wanted && selectedUrl ? allowReading(selectedUrl) : true;
+  const save = () => ask({
     type: "SET_OPEN_ON_CHANGE",
     tabId: currentTabId,
     targetUrl: selectedUrl,
     openOnChange: openOnChangeEl.checked,
     jumpOnChange: jumpOnChangeEl.checked
   });
+  const saved = await save();
+  if (saved && !await allowed) {
+    openOnChangeEl.checked = false;
+    $("jumpRow").classList.add("hidden");
+    if (await save()) say("Checking for changes needs your permission to read that site.");
+  }
   await refreshState();
   await renderHistory();
+  if (!saved) updatePage();
 }
 openOnChangeEl.addEventListener("change", saveChangeOptions);
 jumpOnChangeEl.addEventListener("change", saveChangeOptions);
 
 async function start(targetUrl, intervalSeconds, options) {
   say("");
+  if (options.openOnChange) allowReading(targetUrl);
   const response = await ask({ type: "START", tabId: currentTabId, intervalSeconds, targetUrl, ...options });
-  if (response) say(response.navigating ? "Opening the page. Its timer starts when it loads." : "");
+  if (response) say([
+    response.navigating && "Opening the page. Its timer starts when it loads.",
+    response.private && "This is a private window, so the page isn't saved."
+  ].filter(Boolean).join(" "));
   await renderHistory();
   await refreshState();
   if (response && state?.enabled) stopBtn.focus();
@@ -522,9 +565,13 @@ stopBtn.addEventListener("click", async () => {
 
 $("clearHistory").addEventListener("click", async () => {
   const items = historyItems, itemDrafts = drafts;
-  if (!items.length || !await ask({ type: "CLEAR_HISTORY" })) return;
+  if (!await ask({ type: "CLEAR_HISTORY" })) return;
+  await refreshState();
   await renderHistory();
-  offerUndo(items.length === 1 ? "Cleared 1 page." : `Cleared ${items.length} pages.`, items, itemDrafts);
+  updatePage();
+  const cleared = items.length ? `Cleared ${items.length} ${items.length === 1 ? "page" : "pages"}.` : itemDrafts.length ? "Cleared saved options." : "";
+  offerUndo(cleared, items, itemDrafts);
+  if (running.length) say("Running timers keep their page until you stop them.");
 });
 
 // Fuse keeps Start beside the clock, and Split keeps it above the times. Moving the real button keeps Tab in the order you see.

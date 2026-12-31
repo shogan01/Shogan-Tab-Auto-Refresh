@@ -11,13 +11,14 @@ const { pathToFileURL } = require('node:url');
     let state=null;
     let history=[{url:'https://example.com/live',intervalSeconds:30,autoStart:false}];
     window.reloadCalls=0;window.sent=[];
-    window.chrome={tabs:{query:async()=>[{id:1,url:'https://example.com/live',title:'Live page'}]},runtime:{reload:()=>{window.reloadCalls++;},getURL:p=>base+p,getManifest:()=>({version:'9.9.9'}),sendMessage:async m=>{window.sent.push(m);
+    window.asked=[];window.allow=true;window.chrome={permissions:{request:async o=>{window.asked.push(o.origins[0]);return window.allow;}},tabs:{query:async()=>[{id:1,url:'https://example.com/live',title:'Live page'}]},runtime:{reload:()=>{window.reloadCalls++;},getURL:p=>base+p,getManifest:()=>({version:'9.9.9'}),sendMessage:async m=>{window.sent.push(m);
       if(m.type==='GET_STATE')return {state,running:state?.enabled?[{tabId:1,url:state.targetUrl,title:'Live page',nextRefreshAt:state.nextRefreshAt}]:[]};
       if(m.type==='GET_HISTORY')return {history,drafts:[]};
       if(m.type==='START'){state={enabled:true,intervalSeconds:m.intervalSeconds,targetUrl:m.targetUrl,nextRefreshAt:Date.now()+m.intervalSeconds*1000};history=[{url:m.targetUrl,intervalSeconds:m.intervalSeconds,autoStart:m.autoStart!==false}];return {ok:true};}
       if(m.type==='SET_INTERVAL'){state={...state,intervalSeconds:m.intervalSeconds,nextRefreshAt:Date.now()+m.intervalSeconds*1000};return {ok:true};}
       if(m.type==='STOP'){state=null;return {ok:true};}
       if(m.type==='SET_HISTORY_AUTOSTART'){history.forEach(x=>{if(x.url===m.targetUrl)x.autoStart=m.autoStart;});return {ok:true};}
+      if(m.type==='SET_OPEN_ON_CHANGE')return {ok:true};
       if(m.type==='REMOVE_HISTORY'){history=history.filter(x=>x.url!==m.targetUrl);return {ok:true};}
       if(m.type==='PUT_BACK'){history=[...history,...m.items];return {ok:true};}
       if(m.type==='CLEAR_HISTORY'){history=[];return {ok:true};}
@@ -109,7 +110,7 @@ const { pathToFileURL } = require('node:url');
   }
   await page.locator('[data-interval="60"]').click();
   await page.locator('#editPage').click();
-  for (const bad of ['','not a url at all','nonsense','javascript:alert(1)','ftp://example.com']) {
+  for (const bad of ['','not a url at all','nonsense','javascript:alert(1)','ftp://example.com','https://me:pass@example.com']) {
     await page.locator('#targetUrl').fill(bad);
     await page.locator('#start').click();
     assert.notEqual(await page.locator('#urlError').textContent(),'',bad);
@@ -129,6 +130,24 @@ const { pathToFileURL } = require('node:url');
     await page.waitForFunction(()=>document.querySelector('#historyCount').textContent==='1');
     assert(await page.locator('#undoRow').isHidden());
   }
+  // The change option asks to read that one site, and switches itself off again if refused
+  await page.evaluate(()=>window.allow=false);
+  await page.locator('#openOnChange').click();
+  await page.waitForFunction(()=>/permission/.test(document.querySelector('#message').textContent));
+  assert.equal(await page.locator('#openOnChange').isChecked(),false);
+  await page.evaluate(()=>window.allow=true);
+  await page.locator('#openOnChange').click();
+  await page.waitForTimeout(100);
+  assert.equal(await page.locator('#openOnChange').isChecked(),true);
+  assert.deepEqual(await page.evaluate(()=>window.asked),['https://example.com/*','https://example.com/*']);
+  // What follows "?" is never shown
+  await page.locator('#editPage').click();
+  await page.locator('#targetUrl').fill('example.com/a?token=hush');
+  await page.locator('#usePage').click();
+  assert.equal(await page.locator('#pageName').textContent(),'example.com/a?…');
+  assert.equal(await page.locator('#pageName').getAttribute('title'),'example.com/a?…');
+  assert.equal(await page.evaluate(()=>pageTitle('Results https://a.example/x?token=hush now','https://b.example/')),'Results https://a.example/x?… now');
+  assert.equal(await page.evaluate(()=>pageTitle('Ready? Set. Go?','https://b.example/')),'Ready? Set. Go?');
   assert.deepEqual(errors,[]);
   console.log('Passed: presets, timer start/stop, custom minutes, history selection, fonts/layout, live interval, rejected entries, undo.');
   await browser.close();

@@ -1,16 +1,18 @@
 {
   "manifest_version": 3,
   "name": "Shogan Auto Refresh",
-  "version": "4.6.1",
+  "version": "4.7.0",
   "description": "Auto refresh saved pages in the background with history, remembered intervals, auto-start, a live toolbar countdown, and a cleaner toolbar icon.",
   "permissions": [
     "storage",
     "tabs",
     "alarms",
-    "scripting"
+    "scripting",
+    "webNavigation"
   ],
-  "host_permissions": [
-    "<all_urls>"
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
   ],
   "action": {
     "default_popup": "editorial.html",

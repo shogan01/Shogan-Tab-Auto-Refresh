@@ -26,12 +26,12 @@ Shogan Auto Refresh was built to stay simple: choose a page, choose a timer, sta
 
 ## Current Version
 
-**4.6.1**
+**4.7.0**
 
 ## Installation
 
 1. Go to the latest GitHub release.
-2. Download **`Shogan-Auto-Refresh-v4.6.1.zip`** from the release assets.
+2. Download **`Shogan-Auto-Refresh-v4.7.0.zip`** from the release assets.
 3. Extract the ZIP to a permanent folder.
 4. Open Chrome and go to `chrome://extensions`.
 5. Enable **Developer mode**.
@@ -79,6 +79,10 @@ When a new version is released:
 ## Privacy
 
 Shogan Auto Refresh does not require an account or external service. Its saved site history and settings are stored locally by Chrome.
+
+- Up to 12 recent pages are kept until you remove them or press **Clear all**. Pages started in a private window aren't saved.
+- Addresses are saved in full so the right page can be refreshed, but anything after "?" is hidden on screen unless you press **Edit**.
+- It can't read any website until you turn on **Tell me when it changes**, which asks for that one site. It keeps only the length and a fingerprint of the page's text.
 
 ## Releases
 

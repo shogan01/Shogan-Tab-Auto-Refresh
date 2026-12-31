@@ -1,4 +1,4 @@
-SHOGAN AUTO REFRESH v4.6.1
+SHOGAN AUTO REFRESH v4.7.0
 ==========================
 
 Refreshes chosen pages on a timer, with a countdown on the toolbar icon.

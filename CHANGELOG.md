@@ -1,5 +1,29 @@
 # Changelog
 
+## 4.7.0 — 2026-12-30
+
+### Security and privacy
+- A page reached by submitting a form is opened fresh instead of reloaded, so the form is never sent again.
+- The extension no longer has access to every website. "Tell me when it changes" asks for one site at a time, and nothing else needs it.
+- Clear all also removes switches saved on pages that were never started, and the addresses of pages that tabs have left. A stopped page is remembered without its address. Running timers keep their page until they are stopped.
+- Anything after "?" in an address is hidden in the popup and the icon's tooltip. Edit still shows the full address.
+- Names and passwords in an address are never saved.
+- Pages started in a private window are not saved, and the switches of saved pages can't be changed from one. Removing pages and Clear all still work there.
+- Damaged saved entries are skipped, so they can't cause fast refreshing, stop other timers or break the popup.
+- Commands are only taken from the extension's own popup, and web pages can't reach what is saved.
+
+### Changed
+- A page that can't be reached is tried less and less often, up to 5 minutes apart, then normally again once it loads. The same happens when a site answers with an error such as "too many requests", but only on sites the extension may read.
+- "Also jump to that tab" jumps at most once every 5 minutes for each tab, even if its timer is restarted. Changes in between show NEW on the icon.
+
+### Fixed
+- Leaving a page that is stuck loading no longer sends the tab back to it.
+
+### Compatibility
+- Saved pages, times and switches are kept. For pages that already use "Tell me when it changes", turn it off and on once to allow it.
+- One new permission, webNavigation, is used only to tell whether a page came from a form or failed to load.
+- The timer, popup and update from 4.6.1 were checked in Chromium, and the popup was tried in Vivaldi.
+
 ## 4.6.1 — 2026-12-30
 
 ### Changed
